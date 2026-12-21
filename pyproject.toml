@@ -9,6 +9,8 @@ authors = [
     { name = "Christoph Schnell"},
 ]
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "numpy>=2.3.5",
 ]
