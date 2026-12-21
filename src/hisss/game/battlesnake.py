@@ -2,7 +2,8 @@ import ctypes as ct
 import itertools
 import math
 import random
-from typing import Optional, Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
 
@@ -23,6 +24,21 @@ from hisss.game.config import (
 from hisss.game.encoding import num_layers_general, layers_per_player, layers_per_enemy
 from hisss.game.rewards import get_battlesnake_reward_func_from_cfg
 from hisss.game.utils import int_to_perm
+
+if TYPE_CHECKING:
+    from hisss.game.drawing import BoardImage
+
+
+def set_seed(seed: int):
+    """Seed the random number generator of the simulation. The simulation uses random numbers for the start
+    positions, the food and the shrinking of the board in the royale mode. With the same seed and the same actions,
+    a game is the same every time.
+
+    Args:
+        seed: The seed.
+    """
+    CPP_LIB.lib.set_seed(seed)
+
 
 #: Constant representing the UP-direction in the Grid world
 UP: int = 0
@@ -636,7 +652,7 @@ class BattleSnakeGame:
         res_arr = np.zeros(shape=(self.num_players,), dtype=ct.c_int)
         res_p = res_arr.ctypes.data_as(ct.POINTER(ct.c_int))
         CPP_LIB.lib.snake_length_cpp(self.state_p, res_p)
-        return list(res_arr)
+        return res_arr.tolist()
 
     def player_healths(self) -> list[int]:
         """Return the current health value of each snake.
@@ -652,7 +668,7 @@ class BattleSnakeGame:
         res_arr = np.zeros(shape=(self.num_players,), dtype=ct.c_int)
         res_p = res_arr.ctypes.data_as(ct.POINTER(ct.c_int))
         CPP_LIB.lib.snake_health_cpp(self.state_p, res_p)
-        return list(res_arr)
+        return res_arr.tolist()
 
     def player_pos(
         self, player: int
@@ -685,7 +701,7 @@ class BattleSnakeGame:
         )
         res_list = []
         for idx in range(res_arr.shape[0]):
-            res_list.append((res_arr[idx, 0], res_arr[idx, 1]))
+            res_list.append((int(res_arr[idx, 0]), int(res_arr[idx, 1])))
         return res_list
 
     def all_player_pos(self) -> dict[int, list[tuple[int, int]]]:
@@ -851,6 +867,32 @@ class BattleSnakeGame:
             raise ValueError("Cannot call function on closed game")
         str_repr = self.get_str_repr()
         print(str_repr)
+
+    def draw(
+        self,
+        player: Optional[int] = None,
+        size: int = 500,
+        sidebar: bool = True,
+        names: Optional[Sequence[str]] = None,
+    ) -> "BoardImage":
+        """Draw the current board as an SVG image. A Jupyter notebook shows the image directly.
+
+        The image shows the snakes, food, hazards and the lasers fired in the last turn. A sidebar next to the board
+        shows the name, length and health of every snake. If a player is given in the restricted mode
+        (``view_radius``), everything this snake cannot see is hidden.
+
+        Args:
+            player: Index of the player whose view is shown, or None to show the whole board.
+            size: Width of the board in pixels. The sidebar adds ``0.4 * size`` pixels.
+            sidebar: Whether to draw the sidebar with the name, length and health of the snakes.
+            names: Names of the snakes in the sidebar. Defaults to ``Snake 0``, ``Snake 1``, ...
+
+        Returns:
+            The image. Use :meth:`~hisss.BoardImage.save` to write it to a file.
+        """
+        from hisss.game.drawing import draw_game
+
+        return draw_game(self, player=player, size=size, sidebar=sidebar, names=names)
 
     def get_str_repr(self) -> str:
         """Return an ASCII string representation of the current board.
@@ -1286,7 +1328,7 @@ class BattleSnakeGame:
         food_pos_arr = self.food_pos()
         food_spawn_turns_arr = self.food_spawn_turns()
         food_list = [
-            [food_pos_arr[i, 0], food_pos_arr[i, 1]]
+            [int(food_pos_arr[i, 0]), int(food_pos_arr[i, 1])]
             for i in range(food_pos_arr.shape[0])
         ]
         snake_health = self.player_healths()
@@ -1310,7 +1352,7 @@ class BattleSnakeGame:
             snake_health=snake_health,
             snake_len=snake_len,
             turn=self.turns_played,
-            food_spawn_turns=list(food_spawn_turns_arr),
+            food_spawn_turns=food_spawn_turns_arr.tolist(),
             elimination_events=elimination_events if elimination_events else None,
             hazards=[[int(x), int(y)] for x, y in np.argwhere(self.get_hazards())],
             lasers=self.lasers(),

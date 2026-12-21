@@ -1,6 +1,9 @@
 from hisss.equilibria.nash import calculate_nash_equilibrium
 from hisss.game.export import to_battlesnake_json
-from hisss.game.battlesnake import DOWN, LEFT, RIGHT, UP, BattleSnakeGame
+from hisss.game.battlesnake import DOWN, LEFT, RIGHT, UP, BattleSnakeGame, set_seed
+from hisss.game.drawing import BoardImage, draw_game
+from hisss.game.state import BattleSnakeState, EliminationEvent, Laser
+from hisss.game.video import GameVideo
 from hisss.game.config import (
     BattleSnakeConfig,
     duel_config,
@@ -12,6 +15,7 @@ from hisss.game.config import (
 from hisss.game.encoding import BattleSnakeEncodingConfig
 from hisss.game.rewards import (
     BattleSnakeRewardConfig,
+    CooperationBattleSnakeRewardConfig,
     KillBattleSnakeRewardConfig,
     StandardBattleSnakeRewardConfig,
 )
@@ -22,6 +26,7 @@ __all__ = [
     "restricted_standard_config",
     "restricted_duel_config",
     "BattleSnakeGame",
+    "set_seed",
     "BattleSnakeConfig",
     "encoding_layer_indices",
     "UP",
@@ -31,7 +36,14 @@ __all__ = [
     "BattleSnakeRewardConfig",
     "StandardBattleSnakeRewardConfig",
     "KillBattleSnakeRewardConfig",
+    "CooperationBattleSnakeRewardConfig",
     "BattleSnakeEncodingConfig",
     "calculate_nash_equilibrium",
     "to_battlesnake_json",
+    "draw_game",
+    "BoardImage",
+    "GameVideo",
+    "BattleSnakeState",
+    "EliminationEvent",
+    "Laser",
 ]

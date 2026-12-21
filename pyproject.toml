@@ -36,6 +36,14 @@ dev = [
     "scikit-build-core",
     "cmake",
     "ninja",
+    "cairosvg>=2.7",
+    "pillow>=10.0",
+    "imageio-ffmpeg>=0.5",
+]
+video = [
+    "cairosvg>=2.7",
+    "imageio-ffmpeg>=0.5",
+    "pillow>=10.0",
 ]
 
 [build-system]
