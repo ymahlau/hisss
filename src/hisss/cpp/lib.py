@@ -72,6 +72,57 @@ class CPPLibrary:
         ]
         self.lib.init_cpp.restype = ct.POINTER(Struct)
         self.lib.set_game_seed_cpp.argtypes = [ct.POINTER(Struct), ct.c_int]
+        self.lib.turn_cpp.argtypes = [ct.POINTER(Struct)]
+        self.lib.turn_cpp.restype = ct.c_int
+        # batches of games, a batch is an opaque pointer
+        self.lib.batch_create_cpp.argtypes = (
+            [
+                ct.c_int,  # num_games
+                ct.c_int,  # num_threads
+                ct.c_bool,  # all_actions_legal
+                ct.c_int,  # reward_type
+                ct.c_double,  # living_reward
+                ct.c_double,  # terminal_reward
+                ct.c_bool,  # auto_reset
+            ]
+            + list(self.lib.init_cpp.argtypes[:-1])
+        )
+        self.lib.batch_create_cpp.restype = ct.c_void_p
+        self.lib.batch_close_cpp.argtypes = [ct.c_void_p]
+        self.lib.batch_info_cpp.argtypes = [ct.c_void_p] + [ct.POINTER(ct.c_bool)] * 4
+        self.lib.batch_info_cpp.restype = ct.c_int
+        self.lib.batch_step_cpp.argtypes = [
+            ct.c_void_p,
+            ct.POINTER(ct.c_int),
+            ct.POINTER(ct.c_double),
+            ct.POINTER(ct.c_bool),
+        ]
+        self.lib.batch_step_cpp.restype = ct.c_int
+        self.lib.batch_reset_cpp.argtypes = [ct.c_void_p, ct.POINTER(ct.c_bool)]
+        self.lib.batch_reset_cpp.restype = ct.c_int
+        self.lib.batch_set_seeds_cpp.argtypes = [ct.c_void_p, ct.POINTER(ct.c_int)]
+        self.lib.batch_set_seeds_cpp.restype = ct.c_int
+        self.lib.batch_encode_cpp.argtypes = [
+            ct.c_void_p,
+            ct.POINTER(ct.c_float),
+            ct.c_int,  # x_dim
+            ct.c_int,  # y_dim
+            ct.c_int,  # z_raw
+            ct.POINTER(ct.c_bool),  # flags of the encoding
+            ct.c_float,  # fixed_food_spawn_chance
+            ct.c_int,  # view_radius, -1 for the whole board
+            ct.POINTER(ct.c_int),  # layer_codes
+            ct.c_bool,  # view_mask
+        ]
+        self.lib.batch_encode_cpp.restype = ct.c_int
+        self.lib.batch_copy_game_cpp.argtypes = [ct.c_void_p, ct.c_int, ct.c_bool]
+        self.lib.batch_copy_game_cpp.restype = ct.POINTER(Struct)
+        self.lib.batch_set_game_cpp.argtypes = [
+            ct.c_void_p,
+            ct.c_int,
+            ct.POINTER(Struct),
+        ]
+        self.lib.batch_set_game_cpp.restype = ct.c_int
         self.lib.close_cpp.argtypes = [ct.POINTER(Struct)]
         self.lib.str_cpp.argtypes = [
             ct.POINTER(Struct),

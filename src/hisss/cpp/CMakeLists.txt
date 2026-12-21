@@ -23,9 +23,14 @@ set(PROJECT_SOURCES
     source/utils.cpp
     source/nash.cpp
     source/link.cpp
+    source/batch.cpp
 )
 
 add_library(link SHARED ${PROJECT_SOURCES} ${ALGLIB_SOURCES})
+
+# batches of games run in parallel threads
+find_package(Threads REQUIRED)
+target_link_libraries(link PRIVATE Threads::Threads)
 
 target_include_directories(link PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/header

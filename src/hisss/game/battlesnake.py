@@ -56,6 +56,160 @@ DOWN: int = 2
 LEFT: int = 3
 
 
+def _init_arguments(cfg: BattleSnakeConfig) -> tuple[tuple, list]:
+    """The arguments of ``init_cpp`` for a configuration, without the source of the random number generators.
+
+    Returns:
+        The arguments, and the arrays that must stay alive as long as the arguments are used.
+    """
+    # snakes
+    spawn_snakes_randomly = True if cfg.init_snake_pos is None else False
+    if cfg.init_snake_pos is not None:
+        # find the longest body, this determines the array shape
+        snake_pos = {}  # we need a separate dict to not alter the config object
+        body_lengths = []
+        for s in range(cfg.num_players):
+            cur_snake_pos = []
+            for pos in cfg.init_snake_pos[s]:
+                cur_snake_pos.append((pos[0], pos[1]))
+            cur_snake_pos = list(dict.fromkeys(cur_snake_pos))  # remove duplicates
+            snake_pos[s] = cur_snake_pos
+            body_lengths.append(len(cur_snake_pos))
+        max_body_len = max(body_lengths)
+        body_len_arr = np.asarray(body_lengths, dtype=ct.c_int)
+        body_len_p = body_len_arr.ctypes.data_as(ct.POINTER(ct.c_int))
+        snake_pos_arr = (
+            np.zeros(shape=(cfg.num_players, max_body_len, 2), dtype=ct.c_int) - 1
+        )
+        for s in range(cfg.num_players):  # convert dictionary to numpy array
+            for i, pos in enumerate(snake_pos[s]):
+                snake_pos_arr[s, i, 0] = pos[0]
+                snake_pos_arr[s, i, 1] = pos[1]
+        snake_pos_p = snake_pos_arr.ctypes.data_as(ct.POINTER(ct.c_int))
+    else:
+        body_len_p = ct.cast(0, ct.POINTER(ct.c_int))  # NULL-Pointer
+        snake_pos_p = ct.cast(0, ct.POINTER(ct.c_int))  # NULL-Pointer
+        max_body_len = -1
+    # snake length
+    snake_len_arr = np.asarray(cfg.init_snake_len, dtype=ct.c_int)
+    snake_health_arr = np.asarray(cfg.init_snake_health, dtype=ct.c_int)
+    if cfg.constrictor:
+        # The constrictor stage also runs on initialization. Snakes get max health and
+        # grow by one segment if their tail is not stacked (only possible with custom start positions).
+        snake_health_arr = np.asarray(cfg.max_snake_health, dtype=ct.c_int)
+        if cfg.init_snake_pos is not None:
+            for s in range(cfg.num_players):
+                num_cells = len(snake_pos[s])
+                if 2 <= snake_len_arr[s] <= num_cells:
+                    snake_len_arr[s] += 1
+    snake_len_p = snake_len_arr.ctypes.data_as(ct.POINTER(ct.c_int))
+    # snakes alive
+    snake_alive_arr = np.asarray(cfg.init_snakes_alive, dtype=bool)
+    snake_alive_p = snake_alive_arr.ctypes.data_as(ct.POINTER(ct.c_bool))
+    # health
+    snake_health_p = snake_health_arr.ctypes.data_as(ct.POINTER(ct.c_int))
+    snake_max_health_arr = np.asarray(cfg.max_snake_health, dtype=ct.c_int)
+    snake_max_health_p = snake_max_health_arr.ctypes.data_as(ct.POINTER(ct.c_int))
+    # food
+    if cfg.init_food_pos is None:
+        num_init_food = -1  # -1 is signal for random food spawning
+        food_pos_p = ct.cast(0, ct.POINTER(ct.c_int))  # NULL-Pointer
+    elif not cfg.init_food_pos:
+        num_init_food = (
+            -2
+        )  # flag to indicate that no food should be spawned at beginning
+        food_pos_p = ct.cast(0, ct.POINTER(ct.c_int))
+    else:
+        num_init_food = len(cfg.init_food_pos)
+        np_arr = np.asarray(cfg.init_food_pos, dtype=ct.c_int)
+        food_pos_p = np_arr.ctypes.data_as(ct.POINTER(ct.c_int))
+    # food spawn turns: NULL lets C++ fill in init_turns_played as fallback
+    food_spawn_turns_p = ct.cast(0, ct.POINTER(ct.c_int))
+    # hazards, we need to transpose because cpp uses flattened array (this is more efficient)
+    hazard_arr = np.zeros(shape=(cfg.h, cfg.w), dtype=bool)
+    if cfg.init_hazards is not None:
+        for hazard_tile in cfg.init_hazards:
+            hazard_arr[hazard_tile[1], hazard_tile[0]] = True
+    hazards_p = hazard_arr.ctypes.data_as(ct.POINTER(ct.c_bool))
+    keep_alive = [
+        snake_len_arr,
+        snake_health_arr,
+        snake_alive_arr,
+        snake_max_health_arr,
+        hazard_arr,
+    ]
+    if cfg.init_snake_pos is not None:
+        keep_alive += [body_len_arr, snake_pos_arr]
+    if num_init_food > 0:
+        keep_alive.append(np_arr)
+    args = (
+        cfg.w,
+        cfg.h,
+        cfg.num_players,
+        cfg.min_food,
+        cfg.food_spawn_chance,
+        cfg.init_turns_played,
+        spawn_snakes_randomly,
+        body_len_p,
+        max_body_len,
+        snake_pos_p,
+        num_init_food,
+        food_pos_p,
+        food_spawn_turns_p,
+        snake_alive_p,
+        snake_health_p,
+        snake_len_p,
+        snake_max_health_p,
+        cfg.wrapped,
+        cfg.royale,
+        cfg.shrink_n_turns,
+        cfg.hazard_damage,
+        hazards_p,
+        cfg.constrictor,
+        cfg.laser,
+        cfg.laser_body_damage,
+        cfg.laser_head_damage,
+    )
+    return args, keep_alive
+
+
+def _cpp_obs_shape(cfg: BattleSnakeConfig) -> tuple[int, int, int]:
+    """Shape of the encoding computed by the C++ library, without the view mask layer."""
+    num_enemies = 1 if cfg.ec.compress_enemies else (cfg.num_players - 1)
+    offset = num_layers_general(cfg.ec) + layers_per_player(cfg.ec)
+    z_dim = offset + num_enemies * layers_per_enemy(cfg.ec)
+    width = cfg.w
+    height = cfg.h
+    if cfg.ec.centered:
+        width = 2 * cfg.w - 1
+        height = 2 * cfg.h - 1
+    elif not cfg.wrapped:  # wrapped does not have a border
+        # +1 on every side for border of field
+        width = cfg.w + 2
+        height = cfg.h + 2
+    return width, height, z_dim
+
+
+def _action_permutation(
+    num_rot: int, flip: bool, num_actions: int
+) -> tuple[dict[int, int], dict[int, int]]:
+    """Mapping of the actions on the board to the actions in a rotated and flipped observation, and back."""
+    # offset of a counterclockwise rotation of 90 degrees is -1, a flip swaps UP and DOWN
+    # original: UP=0, RIGHT=1, DOWN=2, LEFT=3
+    action_offset: int = -num_rot
+    perm, inv_perm = dict(), dict()
+    for a in range(num_actions):
+        a_new = (a + action_offset) % num_actions
+        if flip:
+            if a_new == 2:
+                a_new = 0
+            elif a_new == 0:
+                a_new = 2
+        perm[a] = a_new
+        inv_perm[a_new] = a
+    return perm, inv_perm
+
+
 class BattleSnakeGame:
     """Battlesnake game environment backed by a C++ simulation engine.
 
@@ -183,106 +337,8 @@ class BattleSnakeGame:
         """Create a new C++ game state from the config and return it. The new state continues the random number
         generators of ``rng_source``, or copies the generators of hisss.set_seed if it is None.
         """
-        # snakes
-        spawn_snakes_randomly = True if self.cfg.init_snake_pos is None else False
-        if self.cfg.init_snake_pos is not None:
-            # find the longest body, this determines the array shape
-            snake_pos = {}  # we need a separate dict to not alter the config object
-            body_lengths = []
-            for s in range(self.cfg.num_players):
-                cur_snake_pos = []
-                for pos in self.cfg.init_snake_pos[s]:
-                    cur_snake_pos.append((pos[0], pos[1]))
-                cur_snake_pos = list(dict.fromkeys(cur_snake_pos))  # remove duplicates
-                snake_pos[s] = cur_snake_pos
-                body_lengths.append(len(cur_snake_pos))
-            max_body_len = max(body_lengths)
-            body_len_arr = np.asarray(body_lengths, dtype=ct.c_int)
-            body_len_p = body_len_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-            snake_pos_arr = (
-                np.zeros(shape=(self.cfg.num_players, max_body_len, 2), dtype=ct.c_int)
-                - 1
-            )
-            for s in range(self.cfg.num_players):  # convert dictionary to numpy array
-                for i, pos in enumerate(snake_pos[s]):
-                    snake_pos_arr[s, i, 0] = pos[0]
-                    snake_pos_arr[s, i, 1] = pos[1]
-            snake_pos_p = snake_pos_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-        else:
-            body_len_p = ct.cast(0, ct.POINTER(ct.c_int))  # NULL-Pointer
-            snake_pos_p = ct.cast(0, ct.POINTER(ct.c_int))  # NULL-Pointer
-            max_body_len = -1
-        # snake length
-        snake_len_arr = np.asarray(self.cfg.init_snake_len, dtype=ct.c_int)
-        snake_health_arr = np.asarray(self.cfg.init_snake_health, dtype=ct.c_int)
-        if self.cfg.constrictor:
-            # The constrictor stage also runs on initialization. Snakes get max health and
-            # grow by one segment if their tail is not stacked (only possible with custom start positions).
-            snake_health_arr = np.asarray(self.cfg.max_snake_health, dtype=ct.c_int)
-            if self.cfg.init_snake_pos is not None:
-                for s in range(self.cfg.num_players):
-                    num_cells = len(snake_pos[s])
-                    if 2 <= snake_len_arr[s] <= num_cells:
-                        snake_len_arr[s] += 1
-        snake_len_p = snake_len_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-        # snakes alive
-        snake_alive_arr = np.asarray(self.cfg.init_snakes_alive, dtype=bool)
-        snake_alive_p = snake_alive_arr.ctypes.data_as(ct.POINTER(ct.c_bool))
-        # health
-        snake_health_p = snake_health_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-        snake_max_health_arr = np.asarray(self.cfg.max_snake_health, dtype=ct.c_int)
-        snake_max_health_p = snake_max_health_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-        # food
-        if self.cfg.init_food_pos is None:
-            num_init_food = -1  # -1 is signal for random food spawning
-            food_pos_p = ct.cast(0, ct.POINTER(ct.c_int))  # NULL-Pointer
-        elif not self.cfg.init_food_pos:
-            num_init_food = (
-                -2
-            )  # flag to indicate that no food should be spawned at beginning
-            food_pos_p = ct.cast(0, ct.POINTER(ct.c_int))
-        else:
-            num_init_food = len(self.cfg.init_food_pos)
-            np_arr = np.asarray(self.cfg.init_food_pos, dtype=ct.c_int)
-            food_pos_p = np_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-        # food spawn turns: NULL lets C++ fill in init_turns_played as fallback
-        food_spawn_turns_p = ct.cast(0, ct.POINTER(ct.c_int))
-        # hazards, we need to transpose because cpp uses flattened array (this is more efficient)
-        hazard_arr = np.zeros(shape=(self.cfg.h, self.cfg.w), dtype=bool)
-        if self.cfg.init_hazards is not None:
-            for hazard_tile in self.cfg.init_hazards:
-                hazard_arr[hazard_tile[1], hazard_tile[0]] = True
-        hazards_p = hazard_arr.ctypes.data_as(ct.POINTER(ct.c_bool))
-        # c++ call
-        state_p = CPP_LIB.lib.init_cpp(
-            self.cfg.w,
-            self.cfg.h,
-            self.cfg.num_players,
-            self.cfg.min_food,
-            self.cfg.food_spawn_chance,
-            self.cfg.init_turns_played,
-            spawn_snakes_randomly,
-            body_len_p,
-            max_body_len,
-            snake_pos_p,
-            num_init_food,
-            food_pos_p,
-            food_spawn_turns_p,
-            snake_alive_p,
-            snake_health_p,
-            snake_len_p,
-            snake_max_health_p,
-            self.cfg.wrapped,
-            self.cfg.royale,
-            self.cfg.shrink_n_turns,
-            self.cfg.hazard_damage,
-            hazards_p,
-            self.cfg.constrictor,
-            self.cfg.laser,
-            self.cfg.laser_body_damage,
-            self.cfg.laser_head_damage,
-            rng_source,
-        )
+        args, _keep_alive = _init_arguments(self.cfg)
+        state_p = CPP_LIB.lib.init_cpp(*args, rng_source)
         if not state_p:
             raise ValueError("Not enough space to place snakes on the board")
         return state_p
@@ -332,22 +388,7 @@ class BattleSnakeGame:
         return width, height, z_dim
 
     def _cpp_obs_shape(self) -> tuple[int, int, int]:
-        # shape of the encoding computed by the c++ library
-        # number layers
-        num_enemies = 1 if self.cfg.ec.compress_enemies else (self.num_players - 1)
-        offset = num_layers_general(self.cfg.ec) + layers_per_player(self.cfg.ec)
-        z_dim = offset + num_enemies * layers_per_enemy(self.cfg.ec)
-        # width and height
-        width = self.cfg.w
-        height = self.cfg.h
-        if self.cfg.ec.centered:
-            width = 2 * self.cfg.w - 1
-            height = 2 * self.cfg.h - 1
-        elif not self.cfg.wrapped:  # wrapped does not have a border
-            # +1 on every side for border of field
-            width = self.cfg.w + 2
-            height = self.cfg.h + 2
-        return width, height, z_dim
+        return _cpp_obs_shape(self.cfg)
 
     def step(self, actions: tuple[int, ...]) -> tuple[np.ndarray, bool, dict]:
         """Advance the game by one turn.
@@ -1144,17 +1185,7 @@ class BattleSnakeGame:
         # calculate action mapping by using offset: counterclockwise rotation of 90 is -1
         # flip is offset of 2 (left -> right, up -> down,...)
         # original: UP=0, RIGHT=1, DOWN=2, LEFT=3
-        action_offset: int = -num_rot  # + 2*flip
-        perm, inv_perm = dict(), dict()
-        for a in range(self.cfg.num_actions):
-            a_new = (a + action_offset) % self.cfg.num_actions
-            if flip:
-                if a_new == 2:
-                    a_new = 0
-                elif a_new == 0:
-                    a_new = 2
-            perm[a] = a_new
-            inv_perm[a_new] = a
+        perm, inv_perm = _action_permutation(num_rot, flip, self.cfg.num_actions)
         # sanity check
         if obs_res.shape[0] != self.num_players_at_turn():
             raise Exception("Unknown Exception with observation shape")

@@ -9,6 +9,7 @@ from hisss.game.drawing import BoardImage, draw_game
 from hisss.game.state import BattleSnakeState, EliminationEvent, Laser
 from hisss.game.video import GameVideo
 from hisss.game.play import PlayResult, play, random_policy
+from hisss.game.batch import BattleSnakeBatch
 from hisss.game.config import (
     BattleSnakeConfig,
     blackout27_config,
@@ -60,6 +61,7 @@ __all__ = [
     "restricted_duel_config",
     "blackout27_config",
     "BattleSnakeGame",
+    "BattleSnakeBatch",
     "play",
     "random_policy",
     "PlayResult",

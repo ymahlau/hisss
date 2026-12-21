@@ -48,6 +48,8 @@ The codebase has three layers:
 ### Key Classes and Modules
 
 - `BattleSnakeGame` (`game/battlesnake.py`): Main environment class. Holds a C++ game pointer (`state_p`); all heavy computation happens in C++. **Always call `env.close()` when done** — the C++ object is heap-allocated and must be freed explicitly. `__del__` is a fallback but not guaranteed.
+- `BattleSnakeBatch` (`game/batch.py`, C++ in `batch.cpp`): steps and encodes many games together in C++, with worker threads that only live during a single call (no persistent threads). Must stay equivalent to single games, see `test/game/test_batch.py`.
+- Random numbers: every C++ `GameState` has its own generators. `hisss.set_seed` seeds the templates that new games (and copies) take; `game.set_seed` seeds one game.
 - `BattleSnakeConfig` (`game/config.py`): Dataclass configuring board size, players, food, game mode (wrapped/royale/constrictor/hazards), reward function, and encoding. Preset constructors: `duel_config()`, `standard_config()`, `restricted_duel_config()`, `restricted_standard_config()`.
 - `BattleSnakeEncodingConfig` (`game/encoding.py`): Configures observation tensor shape and channel layout. Variants: `Simple`, `Vanilla`, `Preset`, `PresetRestricted`.
 - Reward configs (`game/rewards.py`): `StandardBattleSnakeRewardConfig`, `KillBattleSnakeRewardConfig`, `CooperationBattleSnakeRewardConfig`.
@@ -58,5 +60,7 @@ The codebase has three layers:
 ### Build System
 
 The build backend is **scikit-build-core** with CMake (`src/hisss/cpp/CMakeLists.txt`). CMake handles cross-platform compilation with `-O3` (GCC/Clang) or `/O2` (MSVC). The compiled library is loaded by `lib.py` with platform-specific filename detection (`link.dll` / `liblink.dylib` / `liblink.so`).
+
+uv does not rebuild the C++ library automatically: after changing C++ code, run `uv pip install --no-deps --reinstall -e .`.
 
 The legacy shell scripts (`linux_compile.sh`, `windows_compile.bat`) in `src/hisss/cpp/` are not used.
