@@ -106,6 +106,10 @@ class BattleSnakeGame:
             post_init_battlesnake_cfg(self.cfg)
             validate_battlesnake_cfg(self.cfg)
             self.state_p = self._init_cpp()
+        # buffers for the calls into C++ in every step, reused to avoid allocating arrays
+        self._action_buffer = (ct.c_int * self.cfg.num_players)()
+        self._alive_buffer = (ct.c_bool * self.cfg.num_players)()
+        self._legal_buffer = (ct.c_int * self.cfg.num_actions)()
         # attributes for saving the current game state
         self.obs_dict: dict[int, np.ndarray] = dict()
         self.available_actions_save: dict[int, list[int]] = dict()
@@ -366,10 +370,12 @@ class BattleSnakeGame:
         """
         if self.is_terminal():
             raise Exception("Cannot call step on terminal state")
-        if len(actions) != self.num_players_at_turn():
+        players = self.players_at_turn()
+        if len(actions) != len(players):
             raise ValueError(f"Invalid action length: {actions}")
-        if actions not in self.available_joint_actions():
-            raise ValueError(f"Calling step with non-legal actions: {actions}")
+        for player, action in zip(players, actions):
+            if action not in self.available_actions(player):
+                raise ValueError(f"Calling step with non-legal actions: {actions}")
         reward, done, info = self._step(actions)
         self._cum_rewards += reward
         self._last_actions = actions
@@ -384,15 +390,16 @@ class BattleSnakeGame:
         if self.is_closed:
             raise ValueError("Cannot call function on closed game")
         # fill actions of players not at turn with zeros
-        action_arr = np.zeros(shape=(self.num_players,), dtype=ct.c_int)
-        for idx, player in enumerate(self.players_at_turn()):
-            action_arr[player] = actions[idx]
+        action_buffer = self._action_buffer
+        for player in range(self.num_players):
+            action_buffer[player] = 0
+        for player, action in zip(self.players_at_turn(), actions):
+            action_buffer[player] = int(action)
         # shift player alive and at turn
         self.players_at_turn_last = self.players_at_turn()
         self.players_alive_last = self.players_alive()
         # perform step
-        action_p = action_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-        CPP_LIB.lib.step_cpp(self.state_p, action_p)
+        CPP_LIB.lib.step_cpp(self.state_p, action_buffer)
         # reset saved properties
         self.obs_dict = dict()
         self.available_actions_save = dict()
@@ -604,21 +611,17 @@ class BattleSnakeGame:
             raise ValueError("Cannot call function on closed game")
         if player < 0 or player >= self.cfg.num_players:
             raise ValueError(f"Snake index out of range: {player}")
-        if not self.is_player_alive(player):
+        if player not in self.players_alive():
             return []  # what is dead cannot move
         if self.cfg.all_actions_legal:
             return [0, 1, 2, 3]
-        if (
-            player in self.available_actions_save
-        ):  # use saved actions from last function call
-            return self.available_actions_save[player]
+        saved = self.available_actions_save.get(player)
+        if saved is not None:  # use saved actions from last function call
+            return saved
         # ask c++ lib what actions are legal
-        legal_actions = np.zeros(shape=(self.cfg.num_actions,), dtype=ct.c_int)
-        CPP_LIB.lib.actions_cpp(self.state_p, player, legal_actions)
-        action_list = []
-        for a in range(self.cfg.num_actions):
-            if legal_actions[a]:
-                action_list.append(a)
+        legal = self._legal_buffer
+        CPP_LIB.lib.actions_cpp(self.state_p, player, legal)
+        action_list = [a for a in range(self.cfg.num_actions) if legal[a]]
         self.available_actions_save[player] = action_list
         return action_list
 
@@ -659,13 +662,9 @@ class BattleSnakeGame:
             raise ValueError("Cannot call function on closed game")
         # call c++
         if self.players_alive_save is None:
-            res_arr = np.zeros(shape=(self.num_players,), dtype=bool)
-            res_p = res_arr.ctypes.data_as(ct.POINTER(ct.c_bool))
-            CPP_LIB.lib.alive_cpp(self.state_p, res_p)
-            self.players_alive_save = []
-            for player in range(self.num_players):
-                if res_arr[player]:
-                    self.players_alive_save.append(player)
+            alive = self._alive_buffer
+            CPP_LIB.lib.alive_cpp(self.state_p, alive)
+            self.players_alive_save = [p for p in range(self.num_players) if alive[p]]
         return self.players_alive_save
 
     def player_lengths(self) -> list[int]:
@@ -840,12 +839,10 @@ class BattleSnakeGame:
         if self.is_closed:
             raise ValueError("Cannot call function on closed game")
         # a game has ended if no / only the last player alive is at turn
-        if len(self.available_joint_actions()) == 0:
-            return True
+        num_at_turn = len(self.players_at_turn())
         if self.num_players == 1:
-            return self.num_players_at_turn() == 0
-        else:
-            return self.num_players_at_turn() <= 1
+            return num_at_turn == 0
+        return num_at_turn <= 1
 
     def area_control(
         self,

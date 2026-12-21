@@ -82,9 +82,7 @@ class CPPLibrary:
         self.lib.actions_cpp.argtypes = [
             ct.POINTER(Struct),
             ct.c_int,
-            np.ctypeslib.ndpointer(
-                dtype=ct.c_int, ndim=1, shape=(4,), flags="C_CONTIGUOUS"
-            ),
+            ct.POINTER(ct.c_int),  # array of 4 entries
         ]
         self.lib.equals_cpp.argtypes = [
             ct.POINTER(Struct),
