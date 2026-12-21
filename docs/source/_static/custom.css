@@ -29,3 +29,22 @@
     height: auto;
     border-radius: 12px;
 }
+
+/* The tiles with a preview image on the overview pages. */
+.hisss-tile .sd-card-img-top {
+    height: 200px;
+    object-fit: contain;
+    background: rgb(30, 30, 36);
+}
+
+.hisss-tile {
+    transition: box-shadow 0.2s, transform 0.2s;
+}
+
+.hisss-tile:hover {
+    transform: translateY(-2px);
+}
+
+.hisss-tile p {
+    text-align: left;
+}
