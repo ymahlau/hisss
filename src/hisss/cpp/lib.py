@@ -1,5 +1,6 @@
 import ctypes as ct
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Tuple
 
@@ -274,10 +275,10 @@ class CPPLibrary:
 
     def compute_nash(
         self,
-        available_actions: list[
-            list[int]
+        available_actions: Sequence[
+            Sequence[int]
         ],  # maps player(index of player_at_turn) to available actions
-        joint_action_list: list[tuple[int, ...]],
+        joint_action_list: Sequence[tuple[int, ...]],
         joint_action_value_arr: np.ndarray,  # shape (num_joint_actions, num_player_at_turn)
         error_counter=None,  # mp.Array
     ) -> tuple[list[float], list[np.ndarray]]:
