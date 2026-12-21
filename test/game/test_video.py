@@ -56,6 +56,24 @@ class TestVideo(unittest.TestCase):
             with open(path) as f:
                 self.assertIn("<!DOCTYPE html>", f.read())
 
+    def test_html_frames_are_compressed(self):
+        import base64
+        import json
+        import re
+        import zlib
+
+        video = _record()
+        player = video.to_html()
+        # the first frame is shown without JavaScript, all frames are stored compressed
+        self.assertIn(video.frames[0], player)
+        encoded = re.search(r'atob\("([A-Za-z0-9+/=]+)"\)', player)
+        assert encoded is not None
+        self.assertEqual(
+            video.frames,
+            json.loads(zlib.decompress(base64.b64decode(encoded.group(1)))),
+        )
+        self.assertLess(len(player), sum(len(frame) for frame in video.frames))
+
     def test_errors(self):
         with self.assertRaises(ValueError):
             GameVideo().save("empty.html")

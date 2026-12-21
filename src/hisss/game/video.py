@@ -3,11 +3,13 @@
 A video is shown as an interactive player in a Jupyter notebook and can be saved as an HTML file, a GIF or an MP4.
 """
 
+import base64
 import functools
 import importlib
 import io
 import json
 import uuid
+import zlib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -101,8 +103,11 @@ class GameVideo:
         if not self.frames:
             return "<p>The video has no frames.</p>"
         player_id = f"hisss-video-{uuid.uuid4().hex[:8]}"
-        # "</" inside the script would end the script element early
-        frames = json.dumps(self.frames).replace("</", "<\\/")
+        # Consecutive frames are almost identical, so the compressed frames are much smaller. The browser decompresses
+        # them, the first frame is also stored uncompressed for viewers without JavaScript.
+        frames = base64.b64encode(
+            zlib.compress(json.dumps(self.frames).encode(), 9)
+        ).decode()
         button = (
             "background:#32323e;color:#eee;border:none;border-radius:4px;padding:4px 10px;cursor:pointer;"
             "font-size:14px;line-height:1.2;margin:0"
@@ -120,15 +125,23 @@ class GameVideo:
 <script>
 (function() {{
     const root = document.getElementById("{player_id}");
-    const frames = {frames};
     const turns = {json.dumps(self.turns)};
+    let frames = null;
     const view = root.querySelector(".hisss-frame");
     const slider = root.querySelector(".hisss-slider");
     const label = root.querySelector(".hisss-turn");
     const play = root.querySelector(".hisss-play");
     let index = 0;
     let timer = null;
+    if (typeof DecompressionStream === "undefined") {{
+        label.textContent = "needs a newer browser";
+    }} else {{
+        const bytes = Uint8Array.from(atob("{frames}"), function(c) {{ return c.charCodeAt(0); }});
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+        new Response(stream).text().then(function(text) {{ frames = JSON.parse(text); }});
+    }}
     function show(i) {{
+        if (frames === null) return;
         index = Math.max(0, Math.min(frames.length - 1, i));
         view.innerHTML = frames[index];
         slider.value = index;
@@ -140,6 +153,7 @@ class GameVideo:
         play.innerHTML = "&#9654;";
     }}
     play.onclick = function() {{
+        if (frames === null) return;
         if (timer !== null) {{ stop(); return; }}
         if (index === frames.length - 1) show(0);
         play.innerHTML = "&#10074;&#10074;";
