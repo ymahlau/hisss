@@ -16,70 +16,135 @@ void set_seed_utils(int seed){
     gen_utils.seed(seed);
 }
 
-deque<Coord> spawn_randomly(int w, int num_snakes){
-    //mn, md, mx := 1, (b.Width-1)/2, b.Width-2
-    int mx = w - 2;
-    int md = (w - 1) / 2;
+int rand_int(int n){
+    std::uniform_int_distribution<int> dist(0, n - 1);
+    return dist(gen_utils);
+}
 
-    //snakes can either spawn in the corner with distance one to border or
-    //in the middle of a side with distance one to border
-    vector<Coord> available_spawns_corner;
-    available_spawns_corner.reserve(4);
-    if (w == 3){
-        available_spawns_corner.emplace_back(0, 0);
-        available_spawns_corner.emplace_back(0, 2);
-        available_spawns_corner.emplace_back(2, 0);
-        available_spawns_corner.emplace_back(2, 2);
-    } else {
-        available_spawns_corner.emplace_back(1, 1);
-        available_spawns_corner.emplace_back(1, mx);
-        available_spawns_corner.emplace_back(mx, 1);
-        available_spawns_corner.emplace_back(mx, mx);
+const int BOARD_SIZE_SMALL = 7;
+const int BOARD_SIZE_MEDIUM = 11;
+
+// Unoccupied board cells in row-major order (y outer, x inner). Occupied are food, the given snake cells and, if
+// exclude_head_neighbors, the four (non-wrapped) neighbors of the given heads.
+vector<Coord> unoccupied_points(
+        int w,
+        int h,
+        const vector<Coord>& snake_cells,
+        const vector<Coord>& heads,
+        const list<Coord>& food,
+        bool exclude_head_neighbors
+){
+    vector<bool> occupied(w * h, false);
+    auto mark = [&](int x, int y){
+        if (x >= 0 and y >= 0 and x < w and y < h) occupied[y * w + x] = true;
+    };
+    for (const Coord& f: food) mark(f.first, f.second);
+    for (const Coord& c: snake_cells) mark(c.first, c.second);
+    if (exclude_head_neighbors){
+        for (const Coord& c: heads){
+            mark(c.first - 1, c.second);
+            mark(c.first + 1, c.second);
+            mark(c.first, c.second - 1);
+            mark(c.first, c.second + 1);
+        }
     }
-
-    vector<Coord> available_spawns_side;
-    available_spawns_side.reserve(4);
-    if (w == 3){
-        available_spawns_side.emplace_back(0, 1);
-        available_spawns_side.emplace_back(1, 0);
-        available_spawns_side.emplace_back(2, 1);
-        available_spawns_side.emplace_back(1, 2);
-    } else {
-        available_spawns_side.emplace_back(1, md);
-        available_spawns_side.emplace_back(md, 1);
-        available_spawns_side.emplace_back(md, mx);
-        available_spawns_side.emplace_back(mx, md);
-    }
-
-    std::shuffle(available_spawns_corner.begin(), available_spawns_corner.end(), gen_utils);
-    std::shuffle(available_spawns_side.begin(), available_spawns_side.end(), gen_utils);
-
-    //decide to fill corner or sides first
-    unsigned random = abs((int)gen_utils());
-    bool corner_first = random % 2;
-    int counter = 0;
-    deque<Coord> result;
-
-    if(corner_first){
-        for (int i = 0; i < 4 and counter < num_snakes; i++){
-            result.push_back(available_spawns_corner[i]);
-            counter++;
-        }
-        for (int i = 0; i < 4 and counter < num_snakes; i++){
-            result.push_back(available_spawns_side[i]);
-            counter++;
-        }
-    } else {
-        for (int i = 0; i < 4 and counter < num_snakes; i++){
-            result.push_back(available_spawns_side[i]);
-            counter++;
-        }
-        for (int i = 0; i < 4 and counter < num_snakes; i++){
-            result.push_back(available_spawns_corner[i]);
-            counter++;
+    vector<Coord> result;
+    for (int y = 0; y < h; y++){
+        for (int x = 0; x < w; x++){
+            if (not occupied[y * w + x]) result.emplace_back(x, y);
         }
     }
     return result;
+}
+
+// choose n distinct random elements (n <= points.size())
+vector<Coord> choose_distinct(vector<Coord> points, int n){
+    vector<Coord> result;
+    for (int i = 0; i < n; i++){
+        int idx = i + rand_int((int) points.size() - i);
+        std::swap(points[i], points[idx]);
+        result.push_back(points[i]);
+    }
+    return result;
+}
+
+bool place_snakes_fixed(int w, int num_snakes, deque<Coord>& heads){
+    int mn = 1;
+    int md = (w - 1) / 2;
+    int mx = w - 2;
+    vector<Coord> corner_points = {{mn, mn}, {mn, mx}, {mx, mn}, {mx, mx}};
+    vector<Coord> cardinal_points = {{mn, md}, {md, mn}, {md, mx}, {mx, md}};
+    if (num_snakes > 8) return false;
+    std::shuffle(corner_points.begin(), corner_points.end(), gen_utils);
+    std::shuffle(cardinal_points.begin(), cardinal_points.end(), gen_utils);
+    vector<Coord> starting_positions;
+    if (rand_int(2) == 0){
+        starting_positions.insert(starting_positions.end(), corner_points.begin(), corner_points.end());
+        starting_positions.insert(starting_positions.end(), cardinal_points.begin(), cardinal_points.end());
+    } else {
+        starting_positions.insert(starting_positions.end(), cardinal_points.begin(), cardinal_points.end());
+        starting_positions.insert(starting_positions.end(), corner_points.begin(), corner_points.end());
+    }
+    for (int i = 0; i < num_snakes; i++) heads.push_back(starting_positions[i]);
+    return true;
+}
+
+bool place_many_snakes_distributed(int w, int h, int num_snakes, deque<Coord>& heads){
+    if (num_snakes > 16) return false;
+    int quad_h_space = w / 2;
+    int quad_v_space = h / 2;
+    int h_offset = quad_h_space / 3;
+    int v_offset = quad_v_space / 3;
+    vector<vector<Coord>> quads(4);
+    quads[0] = {
+        {h_offset, v_offset},
+        {quad_h_space - h_offset, v_offset},
+        {h_offset, quad_v_space - v_offset},
+        {quad_h_space - h_offset, quad_v_space - v_offset},
+    };
+    for (const Coord& p: quads[0]){
+        quads[1].emplace_back(w - p.first - 1, p.second);
+        quads[2].emplace_back(p.first, h - p.second - 1);
+        quads[3].emplace_back(w - p.first - 1, h - p.second - 1);
+    }
+    // rotate through the quadrants, within a quadrant a random free position is taken
+    int current_quad = rand_int(4);
+    for (int i = 0; i < num_snakes; i++){
+        vector<Coord>& quad = quads[current_quad];
+        int idx = rand_int((int) quad.size());
+        heads.push_back(quad[idx]);
+        quad.erase(quad.begin() + idx);
+        current_quad = (current_quad + 1) % 4;
+    }
+    return true;
+}
+
+bool place_snakes_randomly(int w, int h, int num_snakes, deque<Coord>& heads){
+    Coord center((w - 1) / 2, (h - 1) / 2);
+    list<Coord> no_food;
+    vector<Coord> no_heads;
+    for (int i = 0; i < num_snakes; i++){
+        // recompute for every snake, such that already placed snakes are taken into account
+        vector<Coord> placed(heads.begin(), heads.end());
+        vector<Coord> points;
+        for (const Coord& p: unoccupied_points(w, h, placed, no_heads, no_food, false)){
+            if ((p.first + p.second) % 2 == 0 and p != center) points.push_back(p);
+        }
+        if (points.empty()) return false;
+        heads.push_back(points[rand_int((int) points.size())]);
+    }
+    return true;
+}
+
+bool place_snakes(int w, int h, int num_snakes, deque<Coord>& heads){
+    // Same case distinction as the official rules (rules.PlaceSnakesAutomatically)
+    heads.clear();
+    if (w == h){
+        if (num_snakes > 8 and w < BOARD_SIZE_SMALL) return false;
+        if (num_snakes <= 8 and w >= BOARD_SIZE_SMALL) return place_snakes_fixed(w, num_snakes, heads);
+        if (w >= BOARD_SIZE_MEDIUM) return place_many_snakes_distributed(w, h, num_snakes, heads);
+    }
+    return place_snakes_randomly(w, h, num_snakes, heads);
 }
 
 deque<deque<Coord>> spawn_on_pos(const int* pos, const int* snake_body_lengths, int num_snakes, int max_body_length){
@@ -98,69 +163,53 @@ deque<deque<Coord>> spawn_on_pos(const int* pos, const int* snake_body_lengths, 
     return result;
 }
 
-
-list<Coord> initialize_food(int w, int num_snakes, const vector<Coord>& snake_spawns){
+list<Coord> place_food_fixed(int w, int h, int num_snakes, const vector<Coord>& snake_heads){
+    // Same as the official rules (rules.PlaceFoodFixed)
     list<Coord> food;
-    //one food is always in the middle
-    int mid = (w - 1) / 2;
-    Coord center = Coord(mid, mid);
-    food.push_back(center);
-
+    Coord center((w - 1) / 2, (h - 1) / 2);
+    bool is_small_board = w * h < BOARD_SIZE_MEDIUM * BOARD_SIZE_MEDIUM;
     // Up to 4 snakes can be placed such that food is nearby on small boards.
     // Otherwise, we skip this and only try to place food in the center.
-    if (num_snakes > 4 || w == 3) {
-        return food;
+    if (num_snakes <= 4 or not is_small_board){
+        // Place 1 food within exactly 2 moves of each snake, but never towards the center or in a corner
+        for (const Coord& head: snake_heads){
+            vector<Coord> possible_coords = {
+                {head.first - 1, head.second - 1},
+                {head.first - 1, head.second + 1},
+                {head.first + 1, head.second - 1},
+                {head.first + 1, head.second + 1},
+            };
+            vector<Coord> valid_coords;
+            for (const Coord& p: possible_coords){
+                if (p == center) continue;
+                if (std::find(food.begin(), food.end(), p) != food.end()) continue;
+                // Food must be further than snake from center on at least one axis
+                bool is_away_from_center = (p.first < head.first and head.first < center.first)
+                    or (center.first < head.first and head.first < p.first)
+                    or (p.second < head.second and head.second < center.second)
+                    or (center.second < head.second and head.second < p.second);
+                if (not is_away_from_center) continue;
+                // Don't spawn food in corners
+                if ((p.first == 0 or p.first == w - 1) and (p.second == 0 or p.second == h - 1)) continue;
+                valid_coords.push_back(p);
+            }
+            if (not valid_coords.empty()){
+                food.push_back(valid_coords[rand_int((int) valid_coords.size())]);
+            }
+        }
     }
-    // Place 1 food within exactly 2 moves of each snake, but never towards the center or in a corner
-    for (Coord snake_pos: snake_spawns){
-        vector<Coord> possible_coords;
-        possible_coords.emplace_back(snake_pos.first - 1, snake_pos.second - 1);
-        possible_coords.emplace_back(snake_pos.first - 1, snake_pos.second + 1);
-        possible_coords.emplace_back(snake_pos.first + 1, snake_pos.second - 1);
-        possible_coords.emplace_back(snake_pos.first + 1, snake_pos.second + 1);
+    // Finally, always place 1 food in center of board for dramatic purposes
+    food.push_back(center);
+    return food;
+}
 
-        deque<Coord> valid_coords;
-        //check for all possible locations if they are valid
-        for (Coord food_pos: possible_coords){
-            // no more food in center on very small boards
-            if (food_pos == center) {
-                continue;
-            }
-            //ignore points already occupied
-            bool is_already_occ = false;
-            for (Coord fixed_food: food){
-                if (fixed_food == food_pos){
-                    is_already_occ = true;
-                    break;
-                }
-            }
-            if (is_already_occ){
-                continue;
-            }
-            // Food must be further than snake from center on at least one axis
-            bool is_away_from_center = false;
-            if ((food_pos.first < snake_pos.first and snake_pos.first < center.first)
-                or (food_pos.first > snake_pos.first and snake_pos.first > center.first)
-                or (food_pos.second < snake_pos.second and snake_pos.second < center.second)
-                or (food_pos.second > snake_pos.second and snake_pos.second > center.second)){
-                is_away_from_center = true;
-            }
-            if (not is_away_from_center){
-                continue;
-            }
-            // Don't spawn food in corners
-            if ((food_pos.first == 0 or food_pos.first == w-1)
-                and (food_pos.second == 0 or food_pos.second == w-1)){
-                continue;
-            }
-            valid_coords.push_back(food_pos);
-        }
-        if (!valid_coords.empty()){
-            // choose one random valid position
-            unsigned index = abs((int)gen_utils()) % valid_coords.size();
-            food.push_back(valid_coords[index]);
-        }
-    }
+list<Coord> place_initial_food(int w, int h, int num_snakes, const vector<Coord>& snake_heads){
+    if (w == h and w >= BOARD_SIZE_SMALL) return place_food_fixed(w, h, num_snakes, snake_heads);
+    // random placement of one food per snake
+    list<Coord> food;
+    vector<Coord> points = unoccupied_points(w, h, snake_heads, snake_heads, food, true);
+    int n = std::min(num_snakes, (int) points.size());
+    for (const Coord& p: choose_distinct(points, n)) food.push_back(p);
     return food;
 }
 
@@ -197,80 +246,43 @@ bool in_bounds(GameState* state, Coord pos){
     return pos.first >= 0 and pos.second >= 0 and pos.first < state->w and pos.second < state->h;
 }
 
-vector<int> possible_food_spawns(GameState* state){
-    vector<int> food_spawns(state->w*state->h, true);
-    for(auto& s: state->snakes){
-        if(not s->alive) continue;
-        //food cannot spawn on top of body, except tail after it moved
-        for(auto c: s->body){
-            if(in_bounds(state, c)){
-                food_spawns[c.second * state->w + c.first] = false;
-            }
-        }
-        //include tail if it stays in place after move
-        if(s->length > (int)s->body.size()){
-            Coord tail = s->body.back();
-            food_spawns[tail.second * state->w + tail.first] = false;
-        }
-        //food cannot spawn directly in front of snake
-        Coord head = s->body.front();
-        for(int a = 0; a < 4; a++){
-            Coord new_pos = new_position(head, a, state);
-            if(in_bounds(state, new_pos)){
-                food_spawns[new_pos.second * state->w + new_pos.first] = false;
-            }
-        }
+vector<Coord> food_spawn_points(GameState* state){
+    // Food cannot spawn on food, on the body of an alive snake or directly next to the
+    // head of an alive snake (neighbors are not wrapped, even in wrapped mode).
+    vector<Coord> snake_cells;
+    vector<Coord> heads;
+    for (Snake* s: state->snakes){
+        if (not s->alive) continue;
+        for (const Coord& c: s->body) snake_cells.push_back(c);
+        heads.push_back(s->body.front());
     }
-    //food cannot spawn on top of existing food
-    for(auto c: state->food){
-        food_spawns[c.second * state->w + c.first] = false;
+    return unoccupied_points(state->w, state->h, snake_cells, heads, state->food, true);
+}
+
+vector<int> possible_food_spawns(GameState* state){
+    vector<int> food_spawns(state->w * state->h, false);
+    for (const Coord& p: food_spawn_points(state)){
+        food_spawns[p.second * state->w + p.first] = true;
     }
     return food_spawns;
 }
 
-
-void place_food_randomly(GameState* state) {
+void maybe_spawn_food(GameState* state) {
+    // Same as the official rules (maps.StandardMap): either fill up to the minimum amount of food or roll for one food.
+    // Note that the roll results in an effective spawn probability of (food_spawn_chance - 1) percent.
     int num_food = (int) (state->food.size());
     int n_to_place = 0;
-    //place the minimum amount of food
     if (num_food < state->min_food){
         n_to_place = state->min_food - num_food;
+    } else if (state->food_spawn_chance > 0 and (100 - rand_int(100)) < state->food_spawn_chance){
+        n_to_place = 1;
     }
-    //randomly decide if to add another food
-    if (((int) (abs((int)gen_utils()) % 100)) < state->food_spawn_chance){
-        n_to_place++;
-    }
-    //all possible positions
-    vector<int> food_spawns = possible_food_spawns(state);
-    //int num_food_spawns = reduce(food_spawns.begin(), food_spawns.end());
-    int num_food_spawns = 0;
-    for (int food_spawn : food_spawns){
-        num_food_spawns += food_spawn;
-    }
-    //sanity checks
-    if(num_food_spawns < n_to_place){
-        n_to_place = num_food_spawns;
-    }
-    if(num_food_spawns == 0) return;
-    for (int i = 0; i < n_to_place; i++){
-        // get random food spawn
-        int rng = (int)(abs((int)gen_utils()) % num_food_spawns);
-        int counter = 0;
-        for(int j = 0; j < (int)food_spawns.size(); j++){
-            if(food_spawns[j]){
-                if (counter == rng){
-                    // convert index to Coord
-                    int x = j % state->w;
-                    int y = j / state->w;
-                    state->food.emplace_back(x, y);
-                    state->food_spawn_turns.push_back(state->turn + 1);
-                    food_spawns[j] = 0;
-                    num_food_spawns--;
-                    break;
-                }
-                counter++;
-            }
-        }
+    if (n_to_place == 0) return;
+    vector<Coord> points = food_spawn_points(state);
+    n_to_place = std::min(n_to_place, (int) points.size());
+    for (const Coord& p: choose_distinct(points, n_to_place)){
+        state->food.push_back(p);
+        state->food_spawn_turns.push_back(state->turn);
     }
 }
 
@@ -300,6 +312,13 @@ vector<int> human_repr(GameState* state){
             board[i] = -3;
         }
     }
+    //empty cells hit by a laser in the last turn marked with -4
+    for (const Laser& l: state->lasers){
+        for (const Coord& c: l.cells){
+            int i = c.second * state->w + c.first;
+            if (board[i] == 0) board[i] = -4;
+        }
+    }
     return board;
 }
 
@@ -322,6 +341,8 @@ void draw_to_arr(GameState* state, char* arr){
                 arr[i++] = '@';
             } else if (code == -3){ //hazard
                 arr[i++] = '%';
+            } else if (code == -4){ //laser
+                arr[i++] = '*';
             }
             arr[i++] = ' ';
         }
@@ -395,8 +416,8 @@ void all_tilings(
         arr[arr_idx(x + state->w, y + state->h, z, y_dim, z_dim)] = value;
     }
     //right down
-    if (in_encoding_bounds(x - state->w, y - state->h, x_dim, y_dim)){
-        arr[arr_idx(x - state->w, y - state->h, z, y_dim, z_dim)] = value;
+    if (in_encoding_bounds(x + state->w, y - state->h, x_dim, y_dim)){
+        arr[arr_idx(x + state->w, y - state->h, z, y_dim, z_dim)] = value;
     }
 }
 
@@ -479,6 +500,7 @@ void construct_custom_encoding(
         bool include_hazards,
         bool include_tail_distance,
         bool include_num_food_on_board,
+        bool include_lasers,
         float fixed_food_spawn_chance,
         bool include_temperatures,
         bool single_temperature,
@@ -502,7 +524,7 @@ void construct_custom_encoding(
     bool wrapped = state->wrapped;
 
     int general_layers = include_current_food + include_next_food + include_board + include_number_of_turns
-            + include_dist_map + include_hazards + include_num_food_on_board;
+            + include_dist_map + include_hazards + include_num_food_on_board + include_lasers;
     if (include_temperatures and single_temperature) general_layers += 1;
     int number_of_snake_layers = state->num_snakes;
     if (flatten_snakes) number_of_snake_layers = 2; // One for player snake, one for enemy snakes
@@ -623,6 +645,15 @@ void construct_custom_encoding(
     if (include_num_food_on_board){
         auto num_food =  (float) (((float) state->food.size()) / 10.0);
         fill_layer(arr, num_food, x_dim, y_dim, z_dim, layer_id);
+        layer_id++;
+    }
+    //laser layer: cells hit by lasers in the last turn
+    if (include_lasers){
+        for (const Laser& l: state->lasers){
+            for (const Coord& c: l.cells){
+                write_arr(state, arr, 1.0, c.first+x_off, c.second+y_off, x_dim, y_dim, z_dim, layer_id, wrapped, centered);
+            }
+        }
         layer_id++;
     }
     // temperature layer (if single temperature provided)
@@ -794,6 +825,14 @@ bool equals(GameState* state1, GameState* state2){
         for(int i = 0; i < (int)s1->body.size(); i++){
             if(s1->body.at(i) != s2->body.at(i)) return false;
         }
+    }
+    if (state1->hazards != state2->hazards) return false;
+    if (state1->lasers.size() != state2->lasers.size()) return false;
+    for (size_t i = 0; i < state1->lasers.size(); i++){
+        const Laser& l1 = state1->lasers[i];
+        const Laser& l2 = state2->lasers[i];
+        if (l1.shooter != l2.shooter or l1.origin != l2.origin or l1.direction != l2.direction
+            or l1.cells != l2.cells) return false;
     }
     return true;
 }

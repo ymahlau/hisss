@@ -10,7 +10,7 @@
 
 A very fast simulation environment for the game of [Battlesnake](https://play.battlesnake.com). The game logic is implemented in C++ and provides python wrappers for convenience. The main features include:
 - Fast C++ Implemtation with convenient python wrappers
-- Support of all game modes including Royale, Wrapped, Constrictor, Restricted
+- Support of all game modes including Royale, Wrapped, Constrictor, Restricted and Laser
 - Generation of observation arrays for neural network training
 - Strategy utilities: Solver for Nash-equilibrium and Logit-equilibrium
 
@@ -69,6 +69,10 @@ You can get a pre-defined configuration for the different game modes with:
 There are a number of things that can be configured about the hisss BattleSnakeGame simulations. `
 
 First of all, the `BattleSnakeConfig` has a lot of configuration options. Some other less popular game modes like Constrictor, Wrapped, Battle-Royal or any desired combination thereof are also supported and can be set via the `constrictor`, `wrapped`, `royale` flags respectively. Additionally, the board size, number of snakes and food spawn chance can be configured freely.
+
+In the laser mode (`laser=True`), every snake that eats food fires a laser from its head in its current direction over the whole board (wrapping around in wrapped mode). Every snake hit takes `laser_body_damage` for every body cell and `laser_head_damage` if its head is on the laser (including the shooter itself). The lasers of the last turn are available via `env.lasers()`, can be included in the observation with `include_lasers` in the encoding config and are visible to all snakes in the restricted mode (`view_radius`).
+
+By default (`all_actions_legal=True`), every action is legal (including suicidal moves) and the game ends if at most one snake is alive. If you set `all_actions_legal=False`, only actions that do not lead to a certain death are legal and the game ends if at most one snake has a legal action left.
 
 Additionally, if you want to do Reinforcement Learning, it might be worthwile to alter the standard reward calculation. By default, the winner gets a reward of +1 and a snake gets a reward of -1 if it dies. However, if you want to steer your snake to some different behavior, it might be good to do some reward engineering by changing the `reward_cfg` in the game configuration. An example is given by the `KillBattleSnakeRewardConfig` which distributes a positive reward to all living snakes if one of the other snake dies. This can incentivice more aggressive behavior.
 

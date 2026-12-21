@@ -39,7 +39,11 @@ extern "C" {
         bool royale,
         int shrink_n_turns,
         int hazard_damage,
-        bool* init_hazards
+        bool* init_hazards,
+        bool constrictor,
+        bool laser_enabled,
+        int laser_body_damage,
+        int laser_head_damage
     ){
         return init(
             w,
@@ -63,7 +67,11 @@ extern "C" {
             royale,
             shrink_n_turns,
             hazard_damage,
-            init_hazards
+            init_hazards,
+            constrictor,
+            laser_enabled,
+            laser_body_damage,
+            laser_head_damage
         );
     }
     HISSS_EXPORT void step_cpp(GameState* state, int* actions){
@@ -94,6 +102,7 @@ extern "C" {
             bool include_hazards,
             bool include_tail_distance,
             bool include_num_food_on_board,
+            bool include_lasers,
             float fixed_food_spawn_chance,
             bool include_temperatures,
             bool single_temperature,
@@ -121,6 +130,7 @@ extern "C" {
                 include_hazards,
                 include_tail_distance,
                 include_num_food_on_board,
+                include_lasers,
                 fixed_food_spawn_chance,
                 include_temperatures,
                 single_temperature,
@@ -243,6 +253,31 @@ extern "C" {
         s->death_cause = cause;
         s->killer_id = killer_id;
         s->death_turn = death_turn;
+    }
+
+    HISSS_EXPORT int num_lasers_cpp(GameState* state) {
+        return (int) state->lasers.size();
+    }
+    // info = [shooter, origin_x, origin_y, direction, num_cells]
+    HISSS_EXPORT void laser_info_cpp(GameState* state, int laser_idx, int* info) {
+        const Laser& l = state->lasers.at(laser_idx);
+        info[0] = l.shooter;
+        info[1] = l.origin.first;
+        info[2] = l.origin.second;
+        info[3] = l.direction;
+        info[4] = (int) l.cells.size();
+    }
+    // cells = flattened array of shape (num_cells, 2)
+    HISSS_EXPORT void laser_cells_cpp(GameState* state, int laser_idx, int* cells) {
+        const Laser& l = state->lasers.at(laser_idx);
+        for (size_t i = 0; i < l.cells.size(); i++){
+            cells[2*i] = l.cells[i].first;
+            cells[2*i+1] = l.cells[i].second;
+        }
+    }
+    HISSS_EXPORT void add_laser_cpp(GameState* state, int shooter, int origin_x, int origin_y, int direction,
+                                    int num_cells, int* cells) {
+        add_laser(state, shooter, origin_x, origin_y, direction, num_cells, cells);
     }
 
     HISSS_EXPORT void set_seed(int seed) {

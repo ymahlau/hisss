@@ -17,14 +17,18 @@ _SNAKE_COLORS = [
     (128, 0, 255),
 ]
 
+_DIRECTION_NAMES = ["up", "right", "down", "left"]
+
+_HIDDEN = {"x": -1, "y": -1}
+
 
 def _ruleset_name(cfg) -> str:
+    if cfg.constrictor:
+        return "wrapped_constrictor" if cfg.wrapped else "constrictor"
+    if cfg.royale:
+        return "wrapped_royale" if cfg.wrapped else "royal"
     if cfg.wrapped:
         return "wrapped"
-    if cfg.royale:
-        return "royale"
-    if cfg.constrictor:
-        return "constrictor"
     return "standard"
 
 
@@ -34,16 +38,23 @@ def _map_name(cfg) -> str:
     return "standard"
 
 
+def _pos(x, y) -> dict:
+    return {"x": int(x), "y": int(y)}
+
+
 def to_battlesnake_json(
     game: BattleSnakeGame, player: int, include_eliminated: bool = False
 ) -> str:
     """Serialize a BattleSnakeGame state to a Battlesnake API-compatible JSON string.
 
+    The format matches the ``/move`` request of the Battlesnake API, including some extensions
+    (food spawn turns, elimination events, lasers and the restricted view).
+
     Args:
         game: The game instance to serialize.
         player: Zero-based index of the player whose perspective to use as ``"you"``.
-        include_eliminated: When ``True``, dead snakes are included in
-            ``board.snakes`` with an ``"elimination"`` key describing how they died.
+        include_eliminated: When ``True``, dead snakes are included in ``board.snakes``.
+            Their ``"elimination_event"`` describes how they died.
 
     Returns:
         JSON string matching the Battlesnake API ``/move`` request body format.
@@ -56,46 +67,35 @@ def to_battlesnake_json(
 
     cfg = game.cfg
     view_radius = cfg.view_radius
+    restricted = view_radius is not None
+    visible = game.visible_cells(player)
 
-    if view_radius is not None:
-        ph = game.player_pos(player)
-        player_hx, player_hy = int(ph[0][0]), int(ph[0][1])
-
-        def _visible(x: int, y: int) -> bool:
-            return abs(x - player_hx) + abs(y - player_hy) <= view_radius
-
-        def _build_restricted_body(body_coords):
-            HIDDEN = {"x": -1, "y": -1}
-            result = []
-            in_hidden_run = False
-            for x, y in body_coords:
-                if _visible(int(x), int(y)):
-                    in_hidden_run = False
-                    result.append({"x": int(x), "y": int(y)})
-                else:
-                    if not in_hidden_run:
-                        result.append(HIDDEN)
-                        in_hidden_run = True
-            if not any(seg != HIDDEN for seg in result):
-                return []
-            return result
+    def _visible(x: int, y: int) -> bool:
+        if not restricted:
+            return True
+        return 0 <= x < cfg.w and 0 <= y < cfg.h and bool(visible[x, y])
 
     game_section = {
         "id": str(uuid.uuid4()),
         "ruleset": {
             "name": _ruleset_name(cfg),
-            "version": "v1",
+            "version": "v1.0.0",
             "settings": {
                 "foodSpawnChance": cfg.food_spawn_chance,
                 "minimumFood": cfg.min_food,
                 "hazardDamagePerTurn": cfg.hazard_damage,
-                "viewRadius": view_radius,
                 "royale": {"shrinkEveryNTurns": cfg.shrink_n_turns},
                 "squad": {
-                    "allowBodyCollisions": False,
-                    "sharedElimination": False,
-                    "sharedHealth": False,
-                    "sharedLength": False,
+                    "allowBodyCollisions": True,
+                    "sharedElimination": True,
+                    "sharedHealth": True,
+                    "sharedLength": True,
+                },
+                "viewRadius": view_radius if view_radius is not None else -1,
+                "laser": {
+                    "enabled": cfg.laser,
+                    "bodyDamage": cfg.laser_body_damage,
+                    "headDamage": cfg.laser_head_damage,
                 },
             },
         },
@@ -104,89 +104,64 @@ def to_battlesnake_json(
         "timeout": 500,
     }
 
+    # food: in the restricted view, newly spawned food is visible to all snakes for one turn
     food_arr = game.food_pos()  # shape (n, 2), rows are [x, y]
-    if view_radius is not None:
-        spawn_turns = game.food_spawn_turns()
-        food_list = [
-            {"x": int(row[0]), "y": int(row[1]), "spawn_turn": int(spawn_turns[i])}
-            for i, row in enumerate(food_arr)
-            if _visible(int(row[0]), int(row[1])) or spawn_turns[i] == game.turns_played
-        ]
-    else:
-        spawn_turns = game.food_spawn_turns()
-        food_list = [
-            {"x": int(row[0]), "y": int(row[1]), "spawn_turn": int(spawn_turns[i])}
-            for i, row in enumerate(food_arr)
-        ]
+    spawn_turns = game.food_spawn_turns()
+    food_list = [
+        {"x": int(row[0]), "y": int(row[1]), "spawn_turn": int(spawn_turns[i])}
+        for i, row in enumerate(food_arr)
+        if _visible(int(row[0]), int(row[1])) or spawn_turns[i] == game.turns_played
+    ]
 
-    hazard_arr = game.get_hazards()
-    hazard_coords = np.argwhere(hazard_arr)
-    hazards_list = [{"x": int(pos[0]), "y": int(pos[1])} for pos in hazard_coords]
+    hazard_coords = np.argwhere(game.get_hazards())
+    hazards_list = [_pos(x, y) for x, y in hazard_coords if _visible(int(x), int(y))]
 
     healths = game.player_healths()
     lengths = game.player_lengths()
-    _state = (
-        game.get_state()
-        if (include_eliminated or not game.is_player_alive(player))
-        else None
-    )
+    _state = game.get_state()
 
-    def _make_snake(p: int, force: bool = False) -> dict | None:
-        is_alive = game.is_player_alive(p)
-        if not is_alive:
-            if not include_eliminated and not force:
-                return None
-            body_coords = game.player_pos(p)
-            body_list = [{"x": int(x), "y": int(y)} for x, y in body_coords]
-            head = body_list[0] if body_list else {"x": 0, "y": 0}
-            snake_dict: dict = {
-                "id": f"snake-{p}",
-                "name": f"Snake {p}",
-                "health": 0,
-                "body": body_list,
-                "latency": "0",
-                "head": head,
-                "length": int(lengths[p]),
-                "shout": "",
-                "squad": None,
-                "customizations": {
-                    "color": list(_SNAKE_COLORS[p % len(_SNAKE_COLORS)]),
-                    "head": "default",
-                    "tail": "default",
-                },
-            }
-            if (
-                _state is not None
-                and _state.elimination_events
-                and p in _state.elimination_events
-            ):
-                ev = _state.elimination_events[p]
-                snake_dict["elimination"] = {
-                    "cause": ev.cause,
-                    "turn": ev.turn,
-                    "by": ev.by,
-                }
-            return snake_dict
-        body_coords = game.player_pos(p)
-        if view_radius is None or p == player:
-            body_list = [{"x": int(x), "y": int(y)} for x, y in body_coords]
-            health = int(healths[p])
-            length = int(lengths[p])
-        else:
-            body_list = _build_restricted_body(body_coords)
+    def _full_body(p: int) -> list[tuple[int, int]]:
+        # stacked tail segments are exported explicitly (as in the Battlesnake API)
+        body = [(int(x), int(y)) for x, y in game.player_pos(p)]
+        if body and int(lengths[p]) > len(body):
+            body += [body[-1]] * (int(lengths[p]) - len(body))
+        return body
+
+    def _elimination_event(p: int) -> dict | None:
+        if game.is_player_alive(p) or not _state.elimination_events:
+            return None
+        ev = _state.elimination_events.get(p)
+        if ev is None:
+            return None
+        return {"cause": ev.cause, "turn": ev.turn, "by": ev.by}
+
+    def _make_snake(p: int, hide: bool) -> dict:
+        body = _full_body(p)
+        if hide:
+            # visible body parts, collections of hidden parts are summarized by a single dummy position
+            body_list = []
+            for i, (x, y) in enumerate(body):
+                if _visible(x, y):
+                    body_list.append(_pos(x, y))
+                elif i == 0 or _visible(*body[i - 1]):
+                    body_list.append(dict(_HIDDEN))
             if not body_list:
-                body_list = [{"x": -1, "y": -1}]
-            health = 0
-            length = len(body_list)
-        head = body_list[0] if body_list else {"x": 0, "y": 0}
+                body_list.append(dict(_HIDDEN))
+            health = None  # health would reveal the length of the snake
+            head = body_list[0] if body_list[0] != _HIDDEN else None
+        else:
+            body_list = [_pos(x, y) for x, y in body]
+            health = int(healths[p])
+            head = body_list[0] if body_list else None
         return {
             "id": f"snake-{p}",
             "name": f"Snake {p}",
             "health": health,
-            "body": body_list,
             "latency": "0",
+            "body": body_list,
+            "length": len(body_list),
+            "elimination_event": _elimination_event(p),
             "head": head,
-            "length": length,
             "shout": "",
             "squad": None,
             "customizations": {
@@ -196,9 +171,12 @@ def to_battlesnake_json(
             },
         }
 
-    snakes_list = [
-        s for p in range(game.num_players) for s in [_make_snake(p)] if s is not None
-    ]
+    snakes_list = []
+    for p in range(game.num_players):
+        if game.is_player_alive(p):
+            snakes_list.append(_make_snake(p, hide=restricted and p != player))
+        elif include_eliminated:
+            snakes_list.append(_make_snake(p, hide=False))
 
     board_section = {
         "height": int(cfg.h),
@@ -208,11 +186,32 @@ def to_battlesnake_json(
         "snakes": snakes_list,
     }
 
+    # laser mode: in the restricted view only the visible part of the lasers is exported. The shooter, origin and
+    # direction are only revealed if the origin is visible.
+    lasers_list = []
+    for laser in game.lasers():
+        cells = [_pos(x, y) for x, y in laser.cells if _visible(x, y)]
+        origin_visible = _visible(*laser.origin)
+        if restricted and not origin_visible and not cells:
+            continue
+        lasers_list.append(
+            {
+                "snake_id": f"snake-{laser.snake}" if origin_visible else None,
+                "origin": _pos(*laser.origin) if origin_visible else None,
+                "direction": _DIRECTION_NAMES[laser.direction]
+                if origin_visible
+                else None,
+                "cells": cells,
+            }
+        )
+    if lasers_list:
+        board_section["lasers"] = lasers_list
+
     return json.dumps(
         {
             "game": game_section,
             "turn": game.turns_played,
             "board": board_section,
-            "you": _make_snake(player, force=True),
+            "you": _make_snake(player, hide=False),
         }
     )

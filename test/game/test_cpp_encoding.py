@@ -68,8 +68,8 @@ class TestEncodingCPP(unittest.TestCase):
     def test_encoding_compressed(self):
         ec = BestBattleSnakeEncodingConfig()
         gc = BattleSnakeConfig(
-            w=5,
-            h=5,
+            w=7,
+            h=7,
             ec=ec,
             num_players=2,
             all_actions_legal=True,
@@ -172,6 +172,7 @@ class TestEncodingCPP(unittest.TestCase):
             food_spawn_chance=0,
             w=3,
             h=3,
+            all_actions_legal=False,
         )
         game = BattleSnakeGame(cfg=gc)
         legal_actions_0 = {0, 1, 3}
@@ -304,20 +305,21 @@ class TestEncodingCPP(unittest.TestCase):
         gc = BattleSnakeConfig(
             ec=conf,
             num_players=3,
-            w=5,
-            h=5,
+            w=7,
+            h=7,
         )
         env = BattleSnakeGame(cfg=gc)
         env.render()
+        # board layer: 49 playable cells (+1) and 13*13-49 blocked cells (-1)
         arr1, perm, inv_perm = env.get_obs(symmetry=0)
         np_arr = np.asarray(arr1)
-        self.assertEqual(-31, np.sum(np_arr[0, :, :, 1]))
+        self.assertEqual(-71, np.sum(np_arr[0, :, :, 1]))
 
         env.step((0, 0, 0))
         env.render()
         arr1, perm, inv_perm = env.get_obs(symmetry=0)
         np_arr = np.asarray(arr1)
-        self.assertEqual(-31, np.sum(np_arr[0, :, :, 1]))
+        self.assertEqual(-71, np.sum(np_arr[0, :, :, 1]))
         print(np_arr.shape)
 
     def test_centered_all(self):

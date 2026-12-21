@@ -56,11 +56,15 @@ class CPPLibrary:
             ct.POINTER(ct.c_int),
             ct.POINTER(ct.c_int),
             ct.POINTER(ct.c_int),
-            ct.c_bool,
-            ct.c_bool,
-            ct.c_int,
-            ct.c_int,
-            ct.POINTER(ct.c_bool),
+            ct.c_bool,  # wrapped
+            ct.c_bool,  # royale
+            ct.c_int,  # shrink_n_turns
+            ct.c_int,  # hazard_damage
+            ct.POINTER(ct.c_bool),  # init_hazards
+            ct.c_bool,  # constrictor
+            ct.c_bool,  # laser_enabled
+            ct.c_int,  # laser_body_damage
+            ct.c_int,  # laser_head_damage
         ]
         self.lib.init_cpp.restype = ct.POINTER(Struct)
         self.lib.close_cpp.argtypes = [ct.POINTER(Struct)]
@@ -108,6 +112,7 @@ class CPPLibrary:
             ct.c_bool,
             ct.c_bool,
             ct.c_bool,
+            ct.c_bool,  # include_lasers
             ct.c_float,
             ct.c_bool,
             ct.c_bool,
@@ -179,6 +184,30 @@ class CPPLibrary:
             ct.c_int,
         ]
         self.lib.set_elim_info_cpp.restype = None
+        self.lib.num_lasers_cpp.argtypes = [ct.POINTER(Struct)]
+        self.lib.num_lasers_cpp.restype = ct.c_int
+        self.lib.laser_info_cpp.argtypes = [
+            ct.POINTER(Struct),
+            ct.c_int,
+            ct.POINTER(ct.c_int),
+        ]
+        self.lib.laser_info_cpp.restype = None
+        self.lib.laser_cells_cpp.argtypes = [
+            ct.POINTER(Struct),
+            ct.c_int,
+            ct.POINTER(ct.c_int),
+        ]
+        self.lib.laser_cells_cpp.restype = None
+        self.lib.add_laser_cpp.argtypes = [
+            ct.POINTER(Struct),
+            ct.c_int,
+            ct.c_int,
+            ct.c_int,
+            ct.c_int,
+            ct.c_int,
+            ct.POINTER(ct.c_int),
+        ]
+        self.lib.add_laser_cpp.restype = None
 
         self.lib.compute_nash_cpp.argtypes = [
             ct.c_int,

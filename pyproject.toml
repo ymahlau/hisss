@@ -44,6 +44,9 @@ build-backend = "scikit_build_core.build"
 
 [tool.scikit-build]
 cmake.build-type = "Release"
-cmake.minimum-version = "3.15"
+cmake.version = ">=3.15"
 wheel.packages = ["src/hisss"]
 editable.mode = "inplace"
+
+[tool.pytest.ini_options]
+testpaths = ["test"]

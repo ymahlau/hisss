@@ -41,8 +41,11 @@ class BattleSnakeConfig:
     )
 
     # snakes
-    #: If True, ignores collision/bounds checking for legal action generation.
-    all_actions_legal: bool = False
+    #: If True (default), every action is legal, including actions that lead
+    #: to a certain death, and the game ends if at most one snake is alive. If False, actions leading to a certain
+    #: death (out of bounds, collision with a body, starvation, hazards) are illegal and the game ends if at most one
+    #: snake has a legal action left.
+    all_actions_legal: bool = True
     #: Maximum health capacity for each snake.
     max_snake_health: Optional[list[int]] = None
 
@@ -77,7 +80,8 @@ class BattleSnakeConfig:
     wrapped: bool = False
     #: If True, enables "Royale" mode with a shrinking hazard zone.
     royale: bool = False
-    #: If True, enables "Constrictor" mode where snakes grow infinitely and leave a permanent trail.
+    #: If True, enables "Constrictor" mode: there is no food, snakes always have max health and grow every turn
+    #: (leaving a permanent trail).
     constrictor: bool = False
     #: Number of turns between hazard zone shrink events in Royale mode.
     shrink_n_turns: int = 25
@@ -87,6 +91,13 @@ class BattleSnakeConfig:
     init_hazards: Optional[list[list[int]]] = None
     #: Radius of visibility for restricted modes. ``None`` implies full board visibility.
     view_radius: int | None = None
+    #: If True, enables laser mode: every snake that eats food shoots a laser from its head in its current direction
+    #: over the whole board (wrapping around in wrapped mode). Every snake hit takes damage.
+    laser: bool = False
+    #: Damage per body cell of a snake hit by a laser.
+    laser_body_damage: int = 10
+    #: Damage if the head of a snake is hit by a laser.
+    laser_head_damage: int = 50
 
 
 def post_init_battlesnake_cfg(cfg: BattleSnakeConfig):
@@ -102,9 +113,6 @@ def post_init_battlesnake_cfg(cfg: BattleSnakeConfig):
     if cfg.init_snakes_alive is None:
         cfg.init_snakes_alive = [True for _ in range(cfg.num_players)]
     if cfg.constrictor:
-        cfg.init_snake_len = [cfg.w * cfg.h + 1 for _ in range(cfg.num_players)]
-        cfg.init_snake_health = [cfg.w * cfg.h + 1 for _ in range(cfg.num_players)]
-        cfg.max_snake_health = [cfg.w * cfg.h + 1 for _ in range(cfg.num_players)]
         cfg.init_hazards = []
         cfg.init_food_pos = []
         cfg.food_spawn_chance = 0
@@ -129,12 +137,12 @@ def validate_battlesnake_cfg(cfg: BattleSnakeConfig):
         assert cfg.init_food_pos is not None, (
             "You cannot spawn snakes fixed and food randomly"
         )
-    if cfg.w != cfg.h or cfg.w % 2 == 0 or cfg.h % 2 == 0:
-        assert cfg.init_snake_pos is not None, (
-            "Cannot spawn snakes randomly on weird board shapes"
+    if cfg.init_snake_pos is None and cfg.w == cfg.h:
+        assert not (cfg.num_players > 8 and cfg.w < 7), (
+            "Too many snakes for fixed start positions"
         )
-        assert cfg.init_food_pos is not None, (
-            "Cannot spawn food randomly on weird board shapes"
+        assert not (cfg.num_players > 16 and cfg.w >= 11), (
+            "Too many snakes for distributed start positions (max snakes: 16)"
         )
     # health, lengths, turns
     assert len(cfg.init_snake_health) == cfg.num_players
@@ -154,13 +162,14 @@ def validate_battlesnake_cfg(cfg: BattleSnakeConfig):
         )
     if cfg.royale:
         assert cfg.w == cfg.h, "Royale Mode only works with square boards"
+        assert cfg.shrink_n_turns >= 1, (
+            "royale game can't shrink more frequently than every turn"
+        )
     if cfg.constrictor:
         assert len(cfg.init_hazards) == 0, "Constrictor does not work with hazards"
         assert not cfg.royale, "Constrictor does not work with royale"
     if cfg.view_radius is not None:
-        assert cfg.ec.include_distance_map, (
-            "Restricted mode needs distance map to calculate observation mask"
-        )
+        assert cfg.view_radius >= 0, "View radius must not be negative"
         assert not cfg.ec.include_area_control, (
             "Restricted mode cannot use area control in observations"
         )
@@ -214,6 +223,9 @@ def encoding_layer_indices(game_cfg: BattleSnakeConfig) -> dict[str, int]:
         layer_counter += 1
     if ec.include_num_food_on_board:
         res_dict["num_food_on_board"] = layer_counter
+        layer_counter += 1
+    if ec.include_lasers:
+        res_dict["lasers"] = layer_counter
         layer_counter += 1
     # snake specific layers
     num_snake_layers = 2 if ec.compress_enemies else game_cfg.num_players
@@ -270,7 +282,6 @@ def duel_config() -> BattleSnakeConfig:
         food_spawn_chance=15,
         ec=ec,
         init_snake_len=[3, 3],
-        all_actions_legal=False,
         reward_cfg=StandardBattleSnakeRewardConfig(),
     )
     return gc
@@ -294,7 +305,6 @@ def standard_config() -> BattleSnakeConfig:
         food_spawn_chance=15,
         ec=ec,
         init_snake_len=[3, 3, 3, 3],
-        all_actions_legal=False,
         reward_cfg=KillBattleSnakeRewardConfig(),
     )
     return gc
@@ -318,7 +328,6 @@ def restricted_standard_config() -> BattleSnakeConfig:
         food_spawn_chance=15,
         ec=ec,
         init_snake_len=[3, 3, 3, 3],
-        all_actions_legal=False,
         reward_cfg=KillBattleSnakeRewardConfig(),
         view_radius=5,
     )
@@ -344,7 +353,6 @@ def restricted_duel_config() -> BattleSnakeConfig:
         food_spawn_chance=15,
         ec=ec,
         init_snake_len=[3, 3],
-        all_actions_legal=False,
         reward_cfg=StandardBattleSnakeRewardConfig(),
         view_radius=5,
     )
