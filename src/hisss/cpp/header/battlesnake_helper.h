@@ -12,19 +12,19 @@
 #define DOWN 2
 #define LEFT 3
 
-void set_seed_utils(int seed);
+int rand_int(mt19937& rng, int n);  // uniform random integer in [0, n)
 
 //initialization
-deque<Coord> spawn_randomly(int w, int num_snakes);
+bool place_snakes(int w, int h, int num_snakes, deque<Coord>& heads, mt19937& rng);
+list<Coord> place_initial_food(int w, int h, int num_snakes, const vector<Coord>& snake_heads, mt19937& rng);
 deque<deque<Coord>> spawn_on_pos(const int* pos, const int* snake_body_lengths, int num_snakes, int max_body_length);
-list<Coord> initialize_food(int w, int num_snakes, const vector<Coord>& snake_spawns);
 list<Coord> food_on_pos(int* pos, int num_food);
 
 //moving
 Coord new_position(Coord old, int move, GameState* state);
 bool in_bounds(GameState* state, Coord pos);
 vector<int> possible_food_spawns(GameState* state);
-void place_food_randomly(GameState* state);
+void maybe_spawn_food(GameState* state);
 
 //Debug
 vector<int> human_repr(GameState* state);
@@ -53,6 +53,7 @@ void construct_custom_encoding(
     bool include_hazards,
     bool include_tail_distance,
     bool include_num_food_on_board,
+    bool include_lasers,
     float fixed_food_spawn_chance,
     bool include_temperatures,
     bool single_temperature,

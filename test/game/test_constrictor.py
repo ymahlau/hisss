@@ -9,8 +9,8 @@ from hisss.game.config import BattleSnakeConfig
 class TestConstrictor(unittest.TestCase):
     def test_constrictor_simple(self):
         game_conf = BattleSnakeConfig(
-            w=5,
-            h=5,
+            w=7,
+            h=7,
             num_players=2,
             all_actions_legal=True,
             constrictor=True,

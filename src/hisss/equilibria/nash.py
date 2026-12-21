@@ -1,13 +1,15 @@
+from collections.abc import Sequence
+
 import numpy as np
 
 from hisss.cpp.lib import CPP_LIB
 
 
 def calculate_nash_equilibrium(
-    available_actions: list[
-        list[int]
+    available_actions: Sequence[
+        Sequence[int]
     ],  # maps player(index of player_at_turn) to available actions
-    joint_action_list: list[tuple[int, ...]],
+    joint_action_list: Sequence[tuple[int, ...]],
     joint_action_value_arr: np.ndarray,  # shape (num_joint_actions, num_player_at_turn)
 ) -> tuple[list[float], list[np.ndarray]]:
     """
@@ -16,9 +18,9 @@ def calculate_nash_equilibrium(
     It works for both 2-player as well as N-player games.
 
     Args:
-        available_actions (list[list[int]]): A list where the index represents the player
+        available_actions (Sequence[Sequence[int]]): A list where the index represents the player
             and the value is a list of integer IDs representing their available actions.
-        joint_action_list (list[tuple[int, ...]]): A list of all possible joint actions,
+        joint_action_list (Sequence[tuple[int, ...]]): A list of all possible joint actions,
             where each tuple represents a combination of actions chosen by all players.
         joint_action_value_arr (np.ndarray): A 2D numpy array of shape
             (num_joint_actions, num_players) representing the payoffs. Rows correspond

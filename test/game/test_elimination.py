@@ -41,7 +41,7 @@ class TestEliminationCauses(unittest.TestCase):
         self.assertIn(0, state.elimination_events)
         ev = state.elimination_events[0]
         self.assertEqual("out-of-health", ev.cause)
-        self.assertEqual(0, ev.turn)
+        self.assertEqual(1, ev.turn)  # turn after the step
         self.assertIsNone(ev.by)
         game.close()
 
@@ -54,7 +54,7 @@ class TestEliminationCauses(unittest.TestCase):
         self.assertIn(0, state.elimination_events)
         ev = state.elimination_events[0]
         self.assertEqual("wall-collision", ev.cause)
-        self.assertEqual(0, ev.turn)
+        self.assertEqual(1, ev.turn)
         self.assertIsNone(ev.by)
         game.close()
 
@@ -121,22 +121,22 @@ class TestEliminationCauses(unittest.TestCase):
         game.close()
 
     def test_elimination_turn_recorded(self):
-        # Snake 0 at (2,5) moves LEFT twice to reach (0,5), then LEFT again to die on turn 2
+        # Snake 0 at (2,5) moves LEFT twice to reach (0,5), then LEFT again to die in the third step (turn 3)
         # Snake 1 at (5,5) moves UP to stay safely in bounds throughout
         game = _make_game({0: [[2, 5]], 1: [[5, 5]]})
         game.step((LEFT, UP))  # snake 0 → (1,5)
         game.step((LEFT, UP))  # snake 0 → (0,5)
-        game.step((LEFT, UP))  # snake 0 → (-1,5) dies on turn 2
+        game.step((LEFT, UP))  # snake 0 → (-1,5) dies on turn 3
         state = game.get_state()
         self.assertIn(0, state.elimination_events)
-        self.assertEqual(2, state.elimination_events[0].turn)
+        self.assertEqual(3, state.elimination_events[0].turn)
         game.close()
 
 
 class TestEliminationStateRoundTrip(unittest.TestCase):
     def test_get_set_state_preserves_elimination(self):
         game = _make_game({0: [[0, 5]], 1: [[9, 9]]})
-        game.step((LEFT, UP))  # snake 0 dies by wall on turn 0
+        game.step((LEFT, UP))  # snake 0 dies by wall on turn 1
         state = game.get_state()
         self.assertIn(0, state.elimination_events)
 
@@ -149,7 +149,7 @@ class TestEliminationStateRoundTrip(unittest.TestCase):
         self.assertIn(0, state2.elimination_events)
         ev = state2.elimination_events[0]
         self.assertEqual("wall-collision", ev.cause)
-        self.assertEqual(0, ev.turn)
+        self.assertEqual(1, ev.turn)
         self.assertIsNone(ev.by)
         game.close()
         game2.close()
@@ -217,21 +217,21 @@ class TestEliminationJsonExport(unittest.TestCase):
         game = self._killed_game()
         data = json.loads(to_battlesnake_json(game, 1, include_eliminated=True))
         dead_snake = next(s for s in data["board"]["snakes"] if s["id"] == "snake-0")
-        self.assertIn("elimination", dead_snake)
-        elim = dead_snake["elimination"]
+        self.assertIn("elimination_event", dead_snake)
+        elim = dead_snake["elimination_event"]
         self.assertIn("cause", elim)
         self.assertIn("turn", elim)
         self.assertIn("by", elim)
         self.assertEqual("wall-collision", elim["cause"])
-        self.assertEqual(0, elim["turn"])
+        self.assertEqual(1, elim["turn"])
         self.assertIsNone(elim["by"])
         game.close()
 
-    def test_export_alive_snake_has_no_elimination_key(self):
+    def test_export_alive_snake_has_no_elimination_event(self):
         game = self._killed_game()
         data = json.loads(to_battlesnake_json(game, 1, include_eliminated=True))
         alive_snake = next(s for s in data["board"]["snakes"] if s["id"] == "snake-1")
-        self.assertNotIn("elimination", alive_snake)
+        self.assertIsNone(alive_snake["elimination_event"])
         game.close()
 
     def test_export_default_no_dead_snakes(self):

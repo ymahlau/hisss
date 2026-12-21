@@ -81,6 +81,10 @@ class BattleSnakeEncodingConfig:
     #: bool: Includes a mask layer representing the limited field of view of the snake, useful for partially observable training environments.
     include_view_mask: bool = False
 
+    #: bool: Includes a spatial layer marking all cells hit by lasers in the last turn (laser mode). Laser cells are
+    #: visible to all snakes, even with a restricted view radius.
+    include_lasers: bool = False
+
 
 def num_layers_general(cfg: BattleSnakeEncodingConfig) -> int:
     result = (
@@ -91,6 +95,7 @@ def num_layers_general(cfg: BattleSnakeEncodingConfig) -> int:
         + cfg.include_distance_map
         + cfg.include_hazards
         + cfg.include_num_food_on_board
+        + cfg.include_lasers
     )
     if cfg.temperature_input and cfg.single_temperature_input:
         result += 1
@@ -169,7 +174,7 @@ class VanillaBattleSnakeEncodingConfig(BattleSnakeEncodingConfig):
 
 
 @dataclass
-class BestBattleSnakeEncodingConfig(BattleSnakeEncodingConfig):
+class PresetBattleSnakeEncodingConfig(BattleSnakeEncodingConfig):
     include_current_food: bool = field(default=True)
     include_next_food: bool = field(default=False)
     include_board: bool = field(default=True)
@@ -218,7 +223,7 @@ class SimpleConstrictorEncodingConfig(BattleSnakeEncodingConfig):
 
 
 @dataclass
-class BestConstrictorEncodingConfig(BattleSnakeEncodingConfig):
+class PresetConstrictorEncodingConfig(BattleSnakeEncodingConfig):
     include_current_food: bool = field(default=False)
     include_next_food: bool = field(default=False)
     include_board: bool = field(default=True)
@@ -243,7 +248,7 @@ class BestConstrictorEncodingConfig(BattleSnakeEncodingConfig):
 
 # Restricted Mode #####################################################
 @dataclass
-class BestRestrictedEncodingConfig(BattleSnakeEncodingConfig):
+class PresetRestrictedEncodingConfig(BattleSnakeEncodingConfig):
     include_current_food: bool = field(default=True)
     include_next_food: bool = field(default=False)
     include_board: bool = field(default=True)

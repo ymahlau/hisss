@@ -7,8 +7,8 @@ import numpy as np
 
 from hisss.game.config import BattleSnakeConfig
 from hisss.game.encoding import (
-    BestBattleSnakeEncodingConfig,
-    BestRestrictedEncodingConfig,
+    PresetBattleSnakeEncodingConfig,
+    PresetRestrictedEncodingConfig,
     SimpleBattleSnakeEncodingConfig,
     layers_per_player,
     num_layers_general,
@@ -66,10 +66,10 @@ class TestEncodingCPP(unittest.TestCase):
         env.close()
 
     def test_encoding_compressed(self):
-        ec = BestBattleSnakeEncodingConfig()
+        ec = PresetBattleSnakeEncodingConfig()
         gc = BattleSnakeConfig(
-            w=5,
-            h=5,
+            w=7,
+            h=7,
             ec=ec,
             num_players=2,
             all_actions_legal=True,
@@ -172,6 +172,7 @@ class TestEncodingCPP(unittest.TestCase):
             food_spawn_chance=0,
             w=3,
             h=3,
+            all_actions_legal=False,
         )
         game = BattleSnakeGame(cfg=gc)
         legal_actions_0 = {0, 1, 3}
@@ -304,24 +305,25 @@ class TestEncodingCPP(unittest.TestCase):
         gc = BattleSnakeConfig(
             ec=conf,
             num_players=3,
-            w=5,
-            h=5,
+            w=7,
+            h=7,
         )
         env = BattleSnakeGame(cfg=gc)
         env.render()
+        # board layer: 49 playable cells (+1) and 13*13-49 blocked cells (-1)
         arr1, perm, inv_perm = env.get_obs(symmetry=0)
         np_arr = np.asarray(arr1)
-        self.assertEqual(-31, np.sum(np_arr[0, :, :, 1]))
+        self.assertEqual(-71, np.sum(np_arr[0, :, :, 1]))
 
         env.step((0, 0, 0))
         env.render()
         arr1, perm, inv_perm = env.get_obs(symmetry=0)
         np_arr = np.asarray(arr1)
-        self.assertEqual(-31, np.sum(np_arr[0, :, :, 1]))
+        self.assertEqual(-71, np.sum(np_arr[0, :, :, 1]))
         print(np_arr.shape)
 
     def test_centered_all(self):
-        conf = BestBattleSnakeEncodingConfig()
+        conf = PresetBattleSnakeEncodingConfig()
         conf.centered = True
         init_snake_pos = {
             0: [[0, 0], [1, 0], [2, 0], [3, 0]],
@@ -397,7 +399,7 @@ class TestEncodingCPP(unittest.TestCase):
             min_food=0,
             food_spawn_chance=0,
             init_snake_len=init_snake_len,
-            ec=BestBattleSnakeEncodingConfig(),
+            ec=PresetBattleSnakeEncodingConfig(),
         )
         gc.ec.include_tail_distance = True
         game = BattleSnakeGame(gc)
@@ -466,7 +468,7 @@ class TestEncodingCPP(unittest.TestCase):
             min_food=0,
             food_spawn_chance=0,
             init_snake_len=init_snake_len,
-            ec=BestBattleSnakeEncodingConfig(include_next_food=True),
+            ec=PresetBattleSnakeEncodingConfig(include_next_food=True),
         )
         gc.ec.fixed_food_spawn_chance = 100
         gc.ec.include_num_food_on_board = True
@@ -491,7 +493,7 @@ class TestRestrictedViewFoodSpawn(unittest.TestCase):
 
     def _make_game(self):
         # 11x11 board, player 0 head at [5,5], food at [0,0] (distance=10 > radius=3)
-        ec = BestRestrictedEncodingConfig()
+        ec = PresetRestrictedEncodingConfig()
         gc = BattleSnakeConfig(
             w=11,
             h=11,

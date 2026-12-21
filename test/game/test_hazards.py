@@ -2,7 +2,7 @@ import unittest
 
 from hisss.game.battlesnake import UP, BattleSnakeGame
 from hisss.game.config import BattleSnakeConfig
-from hisss.game.encoding import BestBattleSnakeEncodingConfig
+from hisss.game.encoding import PresetBattleSnakeEncodingConfig
 from test.bootcamp.test_envs_7x7 import survive_on_7x7_4_player_royale
 
 
@@ -77,7 +77,7 @@ class TestHazards(unittest.TestCase):
         init_snake_len = [3, 3]
         init_food_pos = []
         # init_hazards = np.random.choice([True, False], size=(11, 11), p=[0.5, 0.5])
-        ec = BestBattleSnakeEncodingConfig()
+        ec = PresetBattleSnakeEncodingConfig()
         ec.include_hazards = True
         init_hazards = [[3, 5], [2, 0], [1, 4], [3, 0]]
         gc = BattleSnakeConfig(

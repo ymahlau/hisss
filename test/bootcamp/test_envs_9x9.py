@@ -1,13 +1,13 @@
 from hisss.game.config import BattleSnakeConfig
 from hisss.game.encoding import (
-    BestBattleSnakeEncodingConfig,
+    PresetBattleSnakeEncodingConfig,
     SimpleConstrictorEncodingConfig,
 )
 from hisss.game.rewards import CooperationBattleSnakeRewardConfig
 
 
 def survive_on_9x9_constrictor_4_player() -> BattleSnakeConfig:
-    ec = BestBattleSnakeEncodingConfig()
+    ec = PresetBattleSnakeEncodingConfig()
     ec.include_num_food_on_board = False
     ec.include_current_food = False
     ec.include_next_food = False

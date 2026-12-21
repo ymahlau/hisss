@@ -1,5 +1,6 @@
 import ctypes as ct
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Tuple
 
@@ -56,13 +57,72 @@ class CPPLibrary:
             ct.POINTER(ct.c_int),
             ct.POINTER(ct.c_int),
             ct.POINTER(ct.c_int),
-            ct.c_bool,
-            ct.c_bool,
-            ct.c_int,
-            ct.c_int,
-            ct.POINTER(ct.c_bool),
+            ct.c_bool,  # wrapped
+            ct.c_bool,  # royale
+            ct.c_int,  # shrink_n_turns
+            ct.c_int,  # hazard_damage
+            ct.POINTER(ct.c_bool),  # init_hazards
+            ct.c_bool,  # constrictor
+            ct.c_bool,  # laser_enabled
+            ct.c_int,  # laser_body_damage
+            ct.c_int,  # laser_head_damage
+            ct.POINTER(
+                Struct
+            ),  # rng_source, the game whose random number generators are continued, or None
         ]
         self.lib.init_cpp.restype = ct.POINTER(Struct)
+        self.lib.set_game_seed_cpp.argtypes = [ct.POINTER(Struct), ct.c_int]
+        self.lib.turn_cpp.argtypes = [ct.POINTER(Struct)]
+        self.lib.turn_cpp.restype = ct.c_int
+        # batches of games, a batch is an opaque pointer
+        self.lib.batch_create_cpp.argtypes = (
+            [
+                ct.c_int,  # num_games
+                ct.c_int,  # num_threads
+                ct.c_bool,  # all_actions_legal
+                ct.c_int,  # reward_type
+                ct.c_double,  # living_reward
+                ct.c_double,  # terminal_reward
+                ct.c_bool,  # auto_reset
+            ]
+            + list(self.lib.init_cpp.argtypes[:-1])
+        )
+        self.lib.batch_create_cpp.restype = ct.c_void_p
+        self.lib.batch_close_cpp.argtypes = [ct.c_void_p]
+        self.lib.batch_info_cpp.argtypes = [ct.c_void_p] + [ct.POINTER(ct.c_bool)] * 4
+        self.lib.batch_info_cpp.restype = ct.c_int
+        self.lib.batch_step_cpp.argtypes = [
+            ct.c_void_p,
+            ct.POINTER(ct.c_int),
+            ct.POINTER(ct.c_double),
+            ct.POINTER(ct.c_bool),
+        ]
+        self.lib.batch_step_cpp.restype = ct.c_int
+        self.lib.batch_reset_cpp.argtypes = [ct.c_void_p, ct.POINTER(ct.c_bool)]
+        self.lib.batch_reset_cpp.restype = ct.c_int
+        self.lib.batch_set_seeds_cpp.argtypes = [ct.c_void_p, ct.POINTER(ct.c_int)]
+        self.lib.batch_set_seeds_cpp.restype = ct.c_int
+        self.lib.batch_encode_cpp.argtypes = [
+            ct.c_void_p,
+            ct.POINTER(ct.c_float),
+            ct.c_int,  # x_dim
+            ct.c_int,  # y_dim
+            ct.c_int,  # z_raw
+            ct.POINTER(ct.c_bool),  # flags of the encoding
+            ct.c_float,  # fixed_food_spawn_chance
+            ct.c_int,  # view_radius, -1 for the whole board
+            ct.POINTER(ct.c_int),  # layer_codes
+            ct.c_bool,  # view_mask
+        ]
+        self.lib.batch_encode_cpp.restype = ct.c_int
+        self.lib.batch_copy_game_cpp.argtypes = [ct.c_void_p, ct.c_int, ct.c_bool]
+        self.lib.batch_copy_game_cpp.restype = ct.POINTER(Struct)
+        self.lib.batch_set_game_cpp.argtypes = [
+            ct.c_void_p,
+            ct.c_int,
+            ct.POINTER(Struct),
+        ]
+        self.lib.batch_set_game_cpp.restype = ct.c_int
         self.lib.close_cpp.argtypes = [ct.POINTER(Struct)]
         self.lib.str_cpp.argtypes = [
             ct.POINTER(Struct),
@@ -73,9 +133,7 @@ class CPPLibrary:
         self.lib.actions_cpp.argtypes = [
             ct.POINTER(Struct),
             ct.c_int,
-            np.ctypeslib.ndpointer(
-                dtype=ct.c_int, ndim=1, shape=(4,), flags="C_CONTIGUOUS"
-            ),
+            ct.POINTER(ct.c_int),  # array of 4 entries
         ]
         self.lib.equals_cpp.argtypes = [
             ct.POINTER(Struct),
@@ -108,6 +166,7 @@ class CPPLibrary:
             ct.c_bool,
             ct.c_bool,
             ct.c_bool,
+            ct.c_bool,  # include_lasers
             ct.c_float,
             ct.c_bool,
             ct.c_bool,
@@ -179,6 +238,30 @@ class CPPLibrary:
             ct.c_int,
         ]
         self.lib.set_elim_info_cpp.restype = None
+        self.lib.num_lasers_cpp.argtypes = [ct.POINTER(Struct)]
+        self.lib.num_lasers_cpp.restype = ct.c_int
+        self.lib.laser_info_cpp.argtypes = [
+            ct.POINTER(Struct),
+            ct.c_int,
+            ct.POINTER(ct.c_int),
+        ]
+        self.lib.laser_info_cpp.restype = None
+        self.lib.laser_cells_cpp.argtypes = [
+            ct.POINTER(Struct),
+            ct.c_int,
+            ct.POINTER(ct.c_int),
+        ]
+        self.lib.laser_cells_cpp.restype = None
+        self.lib.add_laser_cpp.argtypes = [
+            ct.POINTER(Struct),
+            ct.c_int,
+            ct.c_int,
+            ct.c_int,
+            ct.c_int,
+            ct.c_int,
+            ct.POINTER(ct.c_int),
+        ]
+        self.lib.add_laser_cpp.restype = None
 
         self.lib.compute_nash_cpp.argtypes = [
             ct.c_int,
@@ -245,10 +328,10 @@ class CPPLibrary:
 
     def compute_nash(
         self,
-        available_actions: list[
-            list[int]
+        available_actions: Sequence[
+            Sequence[int]
         ],  # maps player(index of player_at_turn) to available actions
-        joint_action_list: list[tuple[int, ...]],
+        joint_action_list: Sequence[tuple[int, ...]],
         joint_action_value_arr: np.ndarray,  # shape (num_joint_actions, num_player_at_turn)
         error_counter=None,  # mp.Array
     ) -> tuple[list[float], list[np.ndarray]]:

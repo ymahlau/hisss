@@ -2,7 +2,8 @@ import ctypes as ct
 import itertools
 import math
 import random
-from typing import Optional, Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
 
@@ -12,6 +13,7 @@ from hisss.game.state import (
     CAUSE_STR_TO_INT,
     BattleSnakeState,
     EliminationEvent,
+    Laser,
 )
 from hisss.game.config import (
     BattleSnakeConfig,
@@ -22,6 +24,24 @@ from hisss.game.config import (
 from hisss.game.encoding import num_layers_general, layers_per_player, layers_per_enemy
 from hisss.game.rewards import get_battlesnake_reward_func_from_cfg
 from hisss.game.utils import int_to_perm
+
+if TYPE_CHECKING:
+    from hisss.game.drawing import BoardImage
+
+
+def set_seed(seed: int):
+    """Seed the random numbers of new games. The simulation uses random numbers for the start positions, the food and
+    the shrinking of the board in the royale mode. With the same seed and the same actions, a game created after this
+    call is the same every time.
+
+    Every game has its own random number generators: a new game copies the seeded generators, which then continue
+    with an independent stream for the next game. :meth:`BattleSnakeGame.set_seed` seeds an existing game.
+
+    Args:
+        seed: The seed.
+    """
+    CPP_LIB.lib.set_seed(seed)
+
 
 #: Constant representing the UP-direction in the Grid world
 UP: int = 0
@@ -34,6 +54,160 @@ DOWN: int = 2
 
 #: Constant representing the LEFT-direction in the Grid world
 LEFT: int = 3
+
+
+def _init_arguments(cfg: BattleSnakeConfig) -> tuple[tuple, list]:
+    """The arguments of ``init_cpp`` for a configuration, without the source of the random number generators.
+
+    Returns:
+        The arguments, and the arrays that must stay alive as long as the arguments are used.
+    """
+    # snakes
+    spawn_snakes_randomly = True if cfg.init_snake_pos is None else False
+    if cfg.init_snake_pos is not None:
+        # find the longest body, this determines the array shape
+        snake_pos = {}  # we need a separate dict to not alter the config object
+        body_lengths = []
+        for s in range(cfg.num_players):
+            cur_snake_pos = []
+            for pos in cfg.init_snake_pos[s]:
+                cur_snake_pos.append((pos[0], pos[1]))
+            cur_snake_pos = list(dict.fromkeys(cur_snake_pos))  # remove duplicates
+            snake_pos[s] = cur_snake_pos
+            body_lengths.append(len(cur_snake_pos))
+        max_body_len = max(body_lengths)
+        body_len_arr = np.asarray(body_lengths, dtype=ct.c_int)
+        body_len_p = body_len_arr.ctypes.data_as(ct.POINTER(ct.c_int))
+        snake_pos_arr = (
+            np.zeros(shape=(cfg.num_players, max_body_len, 2), dtype=ct.c_int) - 1
+        )
+        for s in range(cfg.num_players):  # convert dictionary to numpy array
+            for i, pos in enumerate(snake_pos[s]):
+                snake_pos_arr[s, i, 0] = pos[0]
+                snake_pos_arr[s, i, 1] = pos[1]
+        snake_pos_p = snake_pos_arr.ctypes.data_as(ct.POINTER(ct.c_int))
+    else:
+        body_len_p = ct.cast(0, ct.POINTER(ct.c_int))  # NULL-Pointer
+        snake_pos_p = ct.cast(0, ct.POINTER(ct.c_int))  # NULL-Pointer
+        max_body_len = -1
+    # snake length
+    snake_len_arr = np.asarray(cfg.init_snake_len, dtype=ct.c_int)
+    snake_health_arr = np.asarray(cfg.init_snake_health, dtype=ct.c_int)
+    if cfg.constrictor:
+        # The constrictor stage also runs on initialization. Snakes get max health and
+        # grow by one segment if their tail is not stacked (only possible with custom start positions).
+        snake_health_arr = np.asarray(cfg.max_snake_health, dtype=ct.c_int)
+        if cfg.init_snake_pos is not None:
+            for s in range(cfg.num_players):
+                num_cells = len(snake_pos[s])
+                if 2 <= snake_len_arr[s] <= num_cells:
+                    snake_len_arr[s] += 1
+    snake_len_p = snake_len_arr.ctypes.data_as(ct.POINTER(ct.c_int))
+    # snakes alive
+    snake_alive_arr = np.asarray(cfg.init_snakes_alive, dtype=bool)
+    snake_alive_p = snake_alive_arr.ctypes.data_as(ct.POINTER(ct.c_bool))
+    # health
+    snake_health_p = snake_health_arr.ctypes.data_as(ct.POINTER(ct.c_int))
+    snake_max_health_arr = np.asarray(cfg.max_snake_health, dtype=ct.c_int)
+    snake_max_health_p = snake_max_health_arr.ctypes.data_as(ct.POINTER(ct.c_int))
+    # food
+    if cfg.init_food_pos is None:
+        num_init_food = -1  # -1 is signal for random food spawning
+        food_pos_p = ct.cast(0, ct.POINTER(ct.c_int))  # NULL-Pointer
+    elif not cfg.init_food_pos:
+        num_init_food = (
+            -2
+        )  # flag to indicate that no food should be spawned at beginning
+        food_pos_p = ct.cast(0, ct.POINTER(ct.c_int))
+    else:
+        num_init_food = len(cfg.init_food_pos)
+        np_arr = np.asarray(cfg.init_food_pos, dtype=ct.c_int)
+        food_pos_p = np_arr.ctypes.data_as(ct.POINTER(ct.c_int))
+    # food spawn turns: NULL lets C++ fill in init_turns_played as fallback
+    food_spawn_turns_p = ct.cast(0, ct.POINTER(ct.c_int))
+    # hazards, we need to transpose because cpp uses flattened array (this is more efficient)
+    hazard_arr = np.zeros(shape=(cfg.h, cfg.w), dtype=bool)
+    if cfg.init_hazards is not None:
+        for hazard_tile in cfg.init_hazards:
+            hazard_arr[hazard_tile[1], hazard_tile[0]] = True
+    hazards_p = hazard_arr.ctypes.data_as(ct.POINTER(ct.c_bool))
+    keep_alive = [
+        snake_len_arr,
+        snake_health_arr,
+        snake_alive_arr,
+        snake_max_health_arr,
+        hazard_arr,
+    ]
+    if cfg.init_snake_pos is not None:
+        keep_alive += [body_len_arr, snake_pos_arr]
+    if num_init_food > 0:
+        keep_alive.append(np_arr)
+    args = (
+        cfg.w,
+        cfg.h,
+        cfg.num_players,
+        cfg.min_food,
+        cfg.food_spawn_chance,
+        cfg.init_turns_played,
+        spawn_snakes_randomly,
+        body_len_p,
+        max_body_len,
+        snake_pos_p,
+        num_init_food,
+        food_pos_p,
+        food_spawn_turns_p,
+        snake_alive_p,
+        snake_health_p,
+        snake_len_p,
+        snake_max_health_p,
+        cfg.wrapped,
+        cfg.royale,
+        cfg.shrink_n_turns,
+        cfg.hazard_damage,
+        hazards_p,
+        cfg.constrictor,
+        cfg.laser,
+        cfg.laser_body_damage,
+        cfg.laser_head_damage,
+    )
+    return args, keep_alive
+
+
+def _cpp_obs_shape(cfg: BattleSnakeConfig) -> tuple[int, int, int]:
+    """Shape of the encoding computed by the C++ library, without the view mask layer."""
+    num_enemies = 1 if cfg.ec.compress_enemies else (cfg.num_players - 1)
+    offset = num_layers_general(cfg.ec) + layers_per_player(cfg.ec)
+    z_dim = offset + num_enemies * layers_per_enemy(cfg.ec)
+    width = cfg.w
+    height = cfg.h
+    if cfg.ec.centered:
+        width = 2 * cfg.w - 1
+        height = 2 * cfg.h - 1
+    elif not cfg.wrapped:  # wrapped does not have a border
+        # +1 on every side for border of field
+        width = cfg.w + 2
+        height = cfg.h + 2
+    return width, height, z_dim
+
+
+def _action_permutation(
+    num_rot: int, flip: bool, num_actions: int
+) -> tuple[dict[int, int], dict[int, int]]:
+    """Mapping of the actions on the board to the actions in a rotated and flipped observation, and back."""
+    # offset of a counterclockwise rotation of 90 degrees is -1, a flip swaps UP and DOWN
+    # original: UP=0, RIGHT=1, DOWN=2, LEFT=3
+    action_offset: int = -num_rot
+    perm, inv_perm = dict(), dict()
+    for a in range(num_actions):
+        a_new = (a + action_offset) % num_actions
+        if flip:
+            if a_new == 2:
+                a_new = 0
+            elif a_new == 0:
+                a_new = 2
+        perm[a] = a_new
+        inv_perm[a_new] = a
+    return perm, inv_perm
 
 
 class BattleSnakeGame:
@@ -85,7 +259,11 @@ class BattleSnakeGame:
             # this is the first time the game was started, run post init and validate
             post_init_battlesnake_cfg(self.cfg)
             validate_battlesnake_cfg(self.cfg)
-            self._init_cpp()
+            self.state_p = self._init_cpp()
+        # buffers for the calls into C++ in every step, reused to avoid allocating arrays
+        self._action_buffer = (ct.c_int * self.cfg.num_players)()
+        self._alive_buffer = (ct.c_bool * self.cfg.num_players)()
+        self._legal_buffer = (ct.c_int * self.cfg.num_actions)()
         # attributes for saving the current game state
         self.obs_dict: dict[int, np.ndarray] = dict()
         self.available_actions_save: dict[int, list[int]] = dict()
@@ -155,93 +333,15 @@ class BattleSnakeGame:
         illegal_action_set = all_action_set - available_joint_action_set
         return list(illegal_action_set)
 
-    def _init_cpp(self):
-        # snakes
-        spawn_snakes_randomly = True if self.cfg.init_snake_pos is None else False
-        if self.cfg.init_snake_pos is not None:
-            # find the longest body, this determines the array shape
-            snake_pos = {}  # we need a separate dict to not alter the config object
-            body_lengths = []
-            for s in range(self.cfg.num_players):
-                cur_snake_pos = []
-                for pos in self.cfg.init_snake_pos[s]:
-                    cur_snake_pos.append((pos[0], pos[1]))
-                cur_snake_pos = list(dict.fromkeys(cur_snake_pos))  # remove duplicates
-                snake_pos[s] = cur_snake_pos
-                body_lengths.append(len(cur_snake_pos))
-            max_body_len = max(body_lengths)
-            body_len_arr = np.asarray(body_lengths, dtype=ct.c_int)
-            body_len_p = body_len_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-            snake_pos_arr = (
-                np.zeros(shape=(self.cfg.num_players, max_body_len, 2), dtype=ct.c_int)
-                - 1
-            )
-            for s in range(self.cfg.num_players):  # convert dictionary to numpy array
-                for i, pos in enumerate(snake_pos[s]):
-                    snake_pos_arr[s, i, 0] = pos[0]
-                    snake_pos_arr[s, i, 1] = pos[1]
-            snake_pos_p = snake_pos_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-        else:
-            body_len_p = ct.cast(0, ct.POINTER(ct.c_int))  # NULL-Pointer
-            snake_pos_p = ct.cast(0, ct.POINTER(ct.c_int))  # NULL-Pointer
-            max_body_len = -1
-        # snake length
-        snake_len_arr = np.asarray(self.cfg.init_snake_len, dtype=ct.c_int)
-        snake_len_p = snake_len_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-        # snakes alive
-        snake_alive_arr = np.asarray(self.cfg.init_snakes_alive, dtype=bool)
-        snake_alive_p = snake_alive_arr.ctypes.data_as(ct.POINTER(ct.c_bool))
-        # health
-        snake_health_arr = np.asarray(self.cfg.init_snake_health, dtype=ct.c_int)
-        snake_health_p = snake_health_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-        snake_max_health_arr = np.asarray(self.cfg.max_snake_health, dtype=ct.c_int)
-        snake_max_health_p = snake_max_health_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-        # food
-        if self.cfg.init_food_pos is None:
-            num_init_food = -1  # -1 is signal for random food spawning
-            food_pos_p = ct.cast(0, ct.POINTER(ct.c_int))  # NULL-Pointer
-        elif not self.cfg.init_food_pos:
-            num_init_food = (
-                -2
-            )  # flag to indicate that no food should be spawned at beginning
-            food_pos_p = ct.cast(0, ct.POINTER(ct.c_int))
-        else:
-            num_init_food = len(self.cfg.init_food_pos)
-            np_arr = np.asarray(self.cfg.init_food_pos, dtype=ct.c_int)
-            food_pos_p = np_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-        # food spawn turns: NULL lets C++ fill in init_turns_played as fallback
-        food_spawn_turns_p = ct.cast(0, ct.POINTER(ct.c_int))
-        # hazards, we need to transpose because cpp uses flattened array (this is more efficient)
-        hazard_arr = np.zeros(shape=(self.cfg.h, self.cfg.w), dtype=bool)
-        if self.cfg.init_hazards is not None:
-            for hazard_tile in self.cfg.init_hazards:
-                hazard_arr[hazard_tile[1], hazard_tile[0]] = True
-        hazards_p = hazard_arr.ctypes.data_as(ct.POINTER(ct.c_bool))
-        # c++ call
-        self.state_p = CPP_LIB.lib.init_cpp(
-            self.cfg.w,
-            self.cfg.h,
-            self.cfg.num_players,
-            self.cfg.min_food,
-            self.cfg.food_spawn_chance,
-            self.cfg.init_turns_played,
-            spawn_snakes_randomly,
-            body_len_p,
-            max_body_len,
-            snake_pos_p,
-            num_init_food,
-            food_pos_p,
-            food_spawn_turns_p,
-            snake_alive_p,
-            snake_health_p,
-            snake_len_p,
-            snake_max_health_p,
-            self.cfg.wrapped,
-            self.cfg.royale,
-            self.cfg.shrink_n_turns,
-            self.cfg.hazard_damage,
-            hazards_p,
-        )
+    def _init_cpp(self, rng_source=None):
+        """Create a new C++ game state from the config and return it. The new state continues the random number
+        generators of ``rng_source``, or copies the generators of hisss.set_seed if it is None.
+        """
+        args, _keep_alive = _init_arguments(self.cfg)
+        state_p = CPP_LIB.lib.init_cpp(*args, rng_source)
+        if not state_p:
+            raise ValueError("Not enough space to place snakes on the board")
+        return state_p
 
     def reset_saved_properties(self):
         """Clear all intra-turn caches (observations, available actions, player lists).
@@ -274,20 +374,9 @@ class BattleSnakeGame:
         """
         if self.is_closed:
             raise ValueError("Cannot call function on closed game")
-        # number layers
-        num_enemies = 1 if self.cfg.ec.compress_enemies else (self.num_players - 1)
-        offset = num_layers_general(self.cfg.ec) + layers_per_player(self.cfg.ec)
-        z_dim = offset + num_enemies * layers_per_enemy(self.cfg.ec)
-        # width and height
-        width = self.cfg.w
-        height = self.cfg.h
-        if self.cfg.ec.centered:
-            width = 2 * self.cfg.w - 1
-            height = 2 * self.cfg.h - 1
-        elif not self.cfg.wrapped:  # wrapped does not have a border
-            # +1 on every side for border of field
-            width = self.cfg.w + 2
-            height = self.cfg.h + 2
+        width, height, z_dim = self._cpp_obs_shape()
+        if self.cfg.ec.include_view_mask:
+            z_dim += 1  # the view mask layer is appended in python
         # number of dim
         if self.cfg.ec.flatten and not never_flatten:
             dim = width * height * z_dim
@@ -297,6 +386,9 @@ class BattleSnakeGame:
                 ]
             )
         return width, height, z_dim
+
+    def _cpp_obs_shape(self) -> tuple[int, int, int]:
+        return _cpp_obs_shape(self.cfg)
 
     def step(self, actions: tuple[int, ...]) -> tuple[np.ndarray, bool, dict]:
         """Advance the game by one turn.
@@ -319,10 +411,12 @@ class BattleSnakeGame:
         """
         if self.is_terminal():
             raise Exception("Cannot call step on terminal state")
-        if len(actions) != self.num_players_at_turn():
+        players = self.players_at_turn()
+        if len(actions) != len(players):
             raise ValueError(f"Invalid action length: {actions}")
-        if actions not in self.available_joint_actions():
-            raise ValueError(f"Calling step with non-legal actions: {actions}")
+        for player, action in zip(players, actions):
+            if action not in self.available_actions(player):
+                raise ValueError(f"Calling step with non-legal actions: {actions}")
         reward, done, info = self._step(actions)
         self._cum_rewards += reward
         self._last_actions = actions
@@ -337,15 +431,16 @@ class BattleSnakeGame:
         if self.is_closed:
             raise ValueError("Cannot call function on closed game")
         # fill actions of players not at turn with zeros
-        action_arr = np.zeros(shape=(self.num_players,), dtype=ct.c_int)
-        for idx, player in enumerate(self.players_at_turn()):
-            action_arr[player] = actions[idx]
+        action_buffer = self._action_buffer
+        for player in range(self.num_players):
+            action_buffer[player] = 0
+        for player, action in zip(self.players_at_turn(), actions):
+            action_buffer[player] = int(action)
         # shift player alive and at turn
         self.players_at_turn_last = self.players_at_turn()
         self.players_alive_last = self.players_alive()
         # perform step
-        action_p = action_arr.ctypes.data_as(ct.POINTER(ct.c_int))
-        CPP_LIB.lib.step_cpp(self.state_p, action_p)
+        CPP_LIB.lib.step_cpp(self.state_p, action_buffer)
         # reset saved properties
         self.obs_dict = dict()
         self.available_actions_save = dict()
@@ -363,7 +458,8 @@ class BattleSnakeGame:
 
         The copy shares the same :attr:`cfg` reference but has its own C++
         game-state object, cumulative rewards, and caches.  Both the original
-        and the copy must be closed independently.
+        and the copy must be closed independently. Like a new game, the copy gets new random number generators
+        from :func:`hisss.set_seed`, so its food spawns differently. :meth:`set_seed` seeds the copy.
 
         Returns:
             A new :class:`BattleSnakeGame` with identical state.
@@ -373,6 +469,24 @@ class BattleSnakeGame:
         cpy._cum_rewards = self._cum_rewards.copy()
         cpy.turns_played = self.turns_played
         return cpy
+
+    def set_seed(self, seed: int):
+        """Seed the random number generators of this game, which decide where food spawns and how the board shrinks
+        in the royale mode.
+
+        Every game has its own random number generators, so games can run in parallel threads. A new game and a copy
+        from :meth:`get_copy` get new generators from :func:`hisss.set_seed`, while :meth:`reset` and
+        :meth:`set_state` keep the generators of the game.
+
+        Args:
+            seed: The seed.
+
+        Raises:
+            ValueError: If the game is closed.
+        """
+        if self.is_closed:
+            raise ValueError("Cannot call function on closed game")
+        CPP_LIB.lib.set_game_seed_cpp(self.state_p, seed)
 
     def is_player_at_turn(self, player: int) -> bool:
         """Return whether *player* must provide an action this turn.
@@ -492,8 +606,10 @@ class BattleSnakeGame:
 
         Must be called when the environment is no longer needed to avoid
         memory leaks.  Calling any other method after ``close()`` will raise a
-        ``ValueError``.
+        ``ValueError``. Closing a game twice has no effect.
         """
+        if self.is_closed:
+            return
         CPP_LIB.lib.close_cpp(self.state_p)
         self.is_closed = True
 
@@ -505,14 +621,16 @@ class BattleSnakeGame:
         """
         self._cum_rewards = np.zeros(shape=(self.num_players,), dtype=float)
         self._last_actions = None
-        self.turns_played = 0
+        self.turns_played = self.cfg.init_turns_played
         self._reset()
 
     def _reset(self):
         if self.is_closed:
             raise ValueError("Cannot call function on closed game")
+        # the game keeps its random number generators, the new state is created before the old one is freed
+        new_state_p = self._init_cpp(rng_source=self.state_p)
         CPP_LIB.lib.close_cpp(self.state_p)
-        self._init_cpp()
+        self.state_p = new_state_p
         self.reset_saved_properties()
 
     def available_actions(self, player: int) -> list[int]:
@@ -534,21 +652,17 @@ class BattleSnakeGame:
             raise ValueError("Cannot call function on closed game")
         if player < 0 or player >= self.cfg.num_players:
             raise ValueError(f"Snake index out of range: {player}")
-        if not self.is_player_alive(player):
+        if player not in self.players_alive():
             return []  # what is dead cannot move
         if self.cfg.all_actions_legal:
             return [0, 1, 2, 3]
-        if (
-            player in self.available_actions_save
-        ):  # use saved actions from last function call
-            return self.available_actions_save[player]
+        saved = self.available_actions_save.get(player)
+        if saved is not None:  # use saved actions from last function call
+            return saved
         # ask c++ lib what actions are legal
-        legal_actions = np.zeros(shape=(self.cfg.num_actions,), dtype=ct.c_int)
-        CPP_LIB.lib.actions_cpp(self.state_p, player, legal_actions)
-        action_list = []
-        for a in range(self.cfg.num_actions):
-            if legal_actions[a]:
-                action_list.append(a)
+        legal = self._legal_buffer
+        CPP_LIB.lib.actions_cpp(self.state_p, player, legal)
+        action_list = [a for a in range(self.cfg.num_actions) if legal[a]]
         self.available_actions_save[player] = action_list
         return action_list
 
@@ -589,13 +703,9 @@ class BattleSnakeGame:
             raise ValueError("Cannot call function on closed game")
         # call c++
         if self.players_alive_save is None:
-            res_arr = np.zeros(shape=(self.num_players,), dtype=bool)
-            res_p = res_arr.ctypes.data_as(ct.POINTER(ct.c_bool))
-            CPP_LIB.lib.alive_cpp(self.state_p, res_p)
-            self.players_alive_save = []
-            for player in range(self.num_players):
-                if res_arr[player]:
-                    self.players_alive_save.append(player)
+            alive = self._alive_buffer
+            CPP_LIB.lib.alive_cpp(self.state_p, alive)
+            self.players_alive_save = [p for p in range(self.num_players) if alive[p]]
         return self.players_alive_save
 
     def player_lengths(self) -> list[int]:
@@ -613,7 +723,7 @@ class BattleSnakeGame:
         res_arr = np.zeros(shape=(self.num_players,), dtype=ct.c_int)
         res_p = res_arr.ctypes.data_as(ct.POINTER(ct.c_int))
         CPP_LIB.lib.snake_length_cpp(self.state_p, res_p)
-        return list(res_arr)
+        return res_arr.tolist()
 
     def player_healths(self) -> list[int]:
         """Return the current health value of each snake.
@@ -629,7 +739,7 @@ class BattleSnakeGame:
         res_arr = np.zeros(shape=(self.num_players,), dtype=ct.c_int)
         res_p = res_arr.ctypes.data_as(ct.POINTER(ct.c_int))
         CPP_LIB.lib.snake_health_cpp(self.state_p, res_p)
-        return list(res_arr)
+        return res_arr.tolist()
 
     def player_pos(
         self, player: int
@@ -662,7 +772,7 @@ class BattleSnakeGame:
         )
         res_list = []
         for idx in range(res_arr.shape[0]):
-            res_list.append((res_arr[idx, 0], res_arr[idx, 1]))
+            res_list.append((int(res_arr[idx, 0]), int(res_arr[idx, 1])))
         return res_list
 
     def all_player_pos(self) -> dict[int, list[tuple[int, int]]]:
@@ -703,7 +813,7 @@ class BattleSnakeGame:
         """Return a boolean array indicating hazard tiles.
 
         Returns:
-            Bool array of shape ``(h, w)`` — ``True`` where a hazard tile
+            Bool array of shape ``(w, h)`` indexed by ``[x, y]`` — ``True`` where a hazard tile
             exists (e.g. the shrinking ring in royale mode).
 
         Raises:
@@ -711,7 +821,9 @@ class BattleSnakeGame:
         """
         if self.is_closed:
             raise ValueError("Cannot call function on closed game")
-        arr = np.zeros(shape=(self.cfg.w, self.cfg.h), dtype=bool)
+        arr = np.zeros(
+            shape=(self.cfg.h, self.cfg.w), dtype=bool
+        )  # c++ layout is [y, x]
         arr_p = arr.ctypes.data_as(ct.POINTER(ct.c_bool))
         CPP_LIB.lib.hazards_cpp(self.state_p, arr_p)
         return arr.T
@@ -768,12 +880,10 @@ class BattleSnakeGame:
         if self.is_closed:
             raise ValueError("Cannot call function on closed game")
         # a game has ended if no / only the last player alive is at turn
-        if len(self.available_joint_actions()) == 0:
-            return True
+        num_at_turn = len(self.players_at_turn())
         if self.num_players == 1:
-            return self.num_players_at_turn() == 0
-        else:
-            return self.num_players_at_turn() <= 1
+            return num_at_turn == 0
+        return num_at_turn <= 1
 
     def area_control(
         self,
@@ -827,6 +937,32 @@ class BattleSnakeGame:
         str_repr = self.get_str_repr()
         print(str_repr)
 
+    def draw(
+        self,
+        player: Optional[int] = None,
+        size: int = 500,
+        sidebar: bool = True,
+        names: Optional[Sequence[str]] = None,
+    ) -> "BoardImage":
+        """Draw the current board as an SVG image. A Jupyter notebook shows the image directly.
+
+        The image shows the snakes, food, hazards and the lasers fired in the last turn. A sidebar next to the board
+        shows the name, length and health of every snake. If a player is given in the restricted mode
+        (``view_radius``), everything this snake cannot see is hidden.
+
+        Args:
+            player: Index of the player whose view is shown, or None to show the whole board.
+            size: Width of the board in pixels. The sidebar adds ``0.4 * size`` pixels.
+            sidebar: Whether to draw the sidebar with the name, length and health of the snakes.
+            names: Names of the snakes in the sidebar. Defaults to ``Snake 0``, ``Snake 1``, ...
+
+        Returns:
+            The image. Use :meth:`~hisss.BoardImage.save` to write it to a file.
+        """
+        from hisss.game.drawing import draw_game
+
+        return draw_game(self, player=player, size=size, sidebar=sidebar, names=names)
+
     def get_str_repr(self) -> str:
         """Return an ASCII string representation of the current board.
 
@@ -849,9 +985,7 @@ class BattleSnakeGame:
         temperatures: Optional[list[float]],
         single_temperature: Optional[bool],
     ):
-        obs_arr = np.zeros(
-            shape=self.get_obs_shape(never_flatten=True), dtype=np.float32
-        )
+        obs_arr = np.zeros(shape=self._cpp_obs_shape(), dtype=np.float32)
         obs_p = obs_arr.ctypes.data_as(ct.POINTER(ct.c_float))
         t_arr = np.asarray(temperatures, dtype=ct.c_float)
         t_p = t_arr.ctypes.data_as(ct.POINTER(ct.c_float))
@@ -877,6 +1011,7 @@ class BattleSnakeGame:
             self.cfg.ec.include_hazards,
             self.cfg.ec.include_tail_distance,
             self.cfg.ec.include_num_food_on_board,
+            self.cfg.ec.include_lasers,
             self.cfg.ec.fixed_food_spawn_chance,
             self.cfg.ec.temperature_input,
             self.cfg.ec.single_temperature_input
@@ -1050,161 +1185,172 @@ class BattleSnakeGame:
         # calculate action mapping by using offset: counterclockwise rotation of 90 is -1
         # flip is offset of 2 (left -> right, up -> down,...)
         # original: UP=0, RIGHT=1, DOWN=2, LEFT=3
-        action_offset: int = -num_rot  # + 2*flip
-        perm, inv_perm = dict(), dict()
-        for a in range(self.cfg.num_actions):
-            a_new = (a + action_offset) % self.cfg.num_actions
-            if flip:
-                if a_new == 2:
-                    a_new = 0
-                elif a_new == 0:
-                    a_new = 2
-            perm[a] = a_new
-            inv_perm[a_new] = a
+        perm, inv_perm = _action_permutation(num_rot, flip, self.cfg.num_actions)
         # sanity check
         if obs_res.shape[0] != self.num_players_at_turn():
             raise Exception("Unknown Exception with observation shape")
-        if self.cfg.ec.flatten:
-            obs_res = obs_res.reshape(self.num_players_at_turn(), -1)
         result = obs_res.copy()  # necessary because of negative stride
         # view radius
         if self.cfg.view_radius is not None:
-            # Pre-compute newly-spawned food once (same for all players)
-            new_food_pos: np.ndarray | None = None
-            if "current_food" in self.layer_explanation:
-                all_spawn_turns = self.food_spawn_turns()
-                new_food_pos = self.food_pos()[all_spawn_turns == self.turns_played]
-            masks = []
-            for idx, p_self in enumerate(self.players_at_turn()):
-                scaled_distance = result[
-                    idx, :, :, self.layer_explanation["distance_map"]
-                ]
-                distance_map = scaled_distance * (self.cfg.w + self.cfg.h - 2)
-                cur_mask = (distance_map <= self.cfg.view_radius).astype(float)
-                masks.append(cur_mask)
-                if "current_food" in self.layer_explanation:
-                    food_idx = self.layer_explanation["current_food"]
-                    cur_layer = result[idx, :, :, food_idx]
-                    result[idx, :, :, food_idx] = cur_layer * cur_mask
-                    # Food that spawned this turn is always visible for one step
-                    if new_food_pos is not None and len(new_food_pos) > 0:
-                        spawn_mask = self._new_food_obs_mask(
-                            new_food_pos, p_self, num_rot, flip
-                        )
-                        result[idx, :, :, food_idx] = np.maximum(
-                            result[idx, :, :, food_idx], spawn_mask
-                        )
-                for p in range(
-                    1, self.num_players
-                ):  # do not restrict view on own player
-                    if f"{p}_snake_health" in self.layer_explanation:
-                        result[
-                            idx, :, :, self.layer_explanation[f"{p}_snake_health"]
-                        ] = 0
-                    if f"{p}_snake_length" in self.layer_explanation:
-                        result[
-                            idx, :, :, self.layer_explanation[f"{p}_snake_length"]
-                        ] = 0
-                    if f"{p}_snake_tail_distance" in self.layer_explanation:
-                        result[
-                            idx,
-                            :,
-                            :,
-                            self.layer_explanation[f"{p}_snake_tail_distance"],
-                        ] = 0
-                    if f"{p}_snake_body" in self.layer_explanation:
-                        cur_layer = result[
-                            idx, :, :, self.layer_explanation[f"{p}_snake_body"]
-                        ]
-                        result[idx, :, :, self.layer_explanation[f"{p}_snake_body"]] = (
-                            cur_layer * cur_mask
-                        )
-                    if f"{p}_snake_body_as_one_hot" in self.layer_explanation:
-                        cur_layer = result[
-                            idx,
-                            :,
-                            :,
-                            self.layer_explanation[f"{p}_snake_body_as_one_hot"],
-                        ]
-                        result[
-                            idx,
-                            :,
-                            :,
-                            self.layer_explanation[f"{p}_snake_body_as_one_hot"],
-                        ] = cur_layer * cur_mask
-                    if f"{p}_snake_head" in self.layer_explanation:
-                        cur_layer = result[
-                            idx, :, :, self.layer_explanation[f"{p}_snake_head"]
-                        ]
-                        result[idx, :, :, self.layer_explanation[f"{p}_snake_head"]] = (
-                            cur_layer * cur_mask
-                        )
-                    if f"{p}_snake_tail" in self.layer_explanation:
-                        cur_layer = result[
-                            idx, :, :, self.layer_explanation[f"{p}_snake_tail"]
-                        ]
-                        result[idx, :, :, self.layer_explanation[f"{p}_snake_tail"]] = (
-                            cur_layer * cur_mask
-                        )
-            # make mask layer
-            if self.cfg.ec.include_view_mask:
-                mask_arr = np.asarray(masks)
-                result = np.concatenate((result, mask_arr[:, :, :, None]), axis=-1)
+            result = self._restrict_view(result, num_rot, flip)
+        if self.cfg.ec.flatten:
+            result = result.reshape(self.num_players_at_turn(), -1)
         return result, perm, inv_perm
 
-    def _new_food_obs_mask(
+    def visible_cells(self, player: int) -> np.ndarray:
+        """Return the board cells visible to *player* in restricted mode.
+
+        All cells within
+        Manhattan distance ``view_radius`` of the snake's head (not wrapped around
+        the board edges, even in wrapped mode) and all cells hit by a laser in the
+        last turn.
+
+        Args:
+            player: Zero-based player index.
+
+        Returns:
+            Bool array of shape ``(w, h)`` indexed by ``[x, y]``. All cells are
+            visible if no view radius is configured.
+
+        Raises:
+            ValueError: If the game is closed.
+        """
+        if self.is_closed:
+            raise ValueError("Cannot call function on closed game")
+        w, h = self.cfg.w, self.cfg.h
+        if self.cfg.view_radius is None:
+            return np.ones(shape=(w, h), dtype=bool)
+        head_x, head_y = self.player_pos(player)[0]
+        xs = np.arange(w)[:, None]
+        ys = np.arange(h)[None, :]
+        mask = (np.abs(xs - head_x) + np.abs(ys - head_y)) <= self.cfg.view_radius
+        for laser in self.lasers():
+            for x, y in laser.cells:
+                mask[x, y] = True
+        return mask
+
+    def _board_to_obs_mask(
         self,
-        new_food_pos: np.ndarray,
+        board_mask: np.ndarray,
         player: int,
         num_rot: int,
         flip: bool,
     ) -> np.ndarray:
-        """Build a 2D mask with 1.0 at newly-spawned food positions in observation space.
+        """Transform a board-space mask of shape ``(w, h)`` into observation space.
 
-        Replicates the coordinate transformation applied by the C++ encoder (centering
-        + optional tiling for wrapped boards) followed by the same rot90/flip applied
-        to the full observation, so the result aligns with the food layer in ``result``.
+        Replicates the coordinate transformation applied by the C++ encoder (border
+        offset or centering + tiling for wrapped boards) followed by the rotation and
+        flip applied to the full observation. Cells outside the board are zero.
         """
+        w, h = self.cfg.w, self.cfg.h
         if self.cfg.ec.centered:
-            pre_w = 2 * self.cfg.w - 1
-            pre_h = 2 * self.cfg.h - 1
+            pre_w, pre_h = 2 * w - 1, 2 * h - 1
             head_x, head_y = self.player_pos(player)[0]
-            x_off = self.cfg.w - head_x - 1
-            y_off = self.cfg.h - head_y - 1
+            x_off, y_off = w - head_x - 1, h - head_y - 1
+        elif self.cfg.wrapped:
+            pre_w, pre_h = w, h
+            x_off, y_off = 0, 0
         else:
-            if self.cfg.wrapped:
-                pre_w, pre_h = self.cfg.w, self.cfg.h
-                x_off, y_off = 0, 0
-            else:
-                pre_w, pre_h = self.cfg.w + 2, self.cfg.h + 2
-                x_off, y_off = 1, 1
-
+            pre_w, pre_h = w + 2, h + 2
+            x_off, y_off = 1, 1
+        offsets = [(x_off, y_off)]
+        if self.cfg.wrapped and self.cfg.ec.centered:
+            offsets = [
+                (x_off + dx, y_off + dy) for dx in (-w, 0, w) for dy in (-h, 0, h)
+            ]
         mask = np.zeros((pre_w, pre_h), dtype=np.float32)
-        for pos in new_food_pos:
-            fx, fy = int(pos[0]), int(pos[1])
-            xi, yi = fx + x_off, fy + y_off
-            candidates = [(xi, yi)]
-            if self.cfg.wrapped and self.cfg.ec.centered:
-                for dx in (-self.cfg.w, self.cfg.w):
-                    candidates.append((xi + dx, yi))
-                for dy in (-self.cfg.h, self.cfg.h):
-                    candidates.append((xi, yi + dy))
-                for dx in (-self.cfg.w, self.cfg.w):
-                    for dy in (-self.cfg.h, self.cfg.h):
-                        candidates.append((xi + dx, yi + dy))
-            for cx, cy in candidates:
-                if 0 <= cx < pre_w and 0 <= cy < pre_h:
-                    mask[cx, cy] = 1.0
-
+        board_mask = board_mask.astype(np.float32)
+        for ox, oy in offsets:
+            x0, x1 = max(ox, 0), min(ox + w, pre_w)
+            y0, y1 = max(oy, 0), min(oy + h, pre_h)
+            if x0 >= x1 or y0 >= y1:
+                continue
+            mask[x0:x1, y0:y1] = np.maximum(
+                mask[x0:x1, y0:y1], board_mask[x0 - ox : x1 - ox, y0 - oy : y1 - oy]
+            )
         mask = np.rot90(mask, k=num_rot, axes=(0, 1))
         if flip:
-            mask = np.flip(mask, axis=0)
+            mask = np.flip(mask, axis=1)
         return mask
 
+    def _restrict_view(
+        self,
+        result: np.ndarray,  # shape (num_players_at_turn, x, y, z)
+        num_rot: int,
+        flip: bool,
+    ) -> np.ndarray:
+        """Hide everything a snake cannot see (see :meth:`visible_cells`)."""
+        le = self.layer_explanation
+        # food that spawned this turn is visible for all snakes
+        new_food_pos = None
+        if "current_food" in le:
+            new_food_pos = self.food_pos()[self.food_spawn_turns() == self.turns_played]
+        masks = []
+        for idx, p_self in enumerate(self.players_at_turn()):
+            visible = self.visible_cells(p_self)
+            cur_mask = self._board_to_obs_mask(visible, p_self, num_rot, flip)
+            masks.append(cur_mask)
+            if "current_food" in le:
+                food_visible = visible.copy()
+                if new_food_pos is not None:
+                    for fx, fy in new_food_pos:
+                        food_visible[fx, fy] = True
+                food_mask = self._board_to_obs_mask(food_visible, p_self, num_rot, flip)
+                result[idx, :, :, le["current_food"]] *= food_mask
+            if "hazards" in le:
+                result[idx, :, :, le["hazards"]] *= cur_mask
+            for p in range(1, self.num_players):  # do not restrict view on own player
+                for name in ["snake_health", "snake_length", "tail_distance"]:
+                    if f"{p}_{name}" in le:
+                        result[idx, :, :, le[f"{p}_{name}"]] = 0
+                for name in [
+                    "snake_body",
+                    "snake_body_as_one_hot",
+                    "snake_head",
+                    "snake_tail",
+                ]:
+                    if f"{p}_{name}" in le:
+                        result[idx, :, :, le[f"{p}_{name}"]] *= cur_mask
+        # make mask layer
+        if self.cfg.ec.include_view_mask:
+            mask_arr = np.asarray(masks, dtype=result.dtype)
+            result = np.concatenate((result, mask_arr[:, :, :, None]), axis=-1)
+        return result
+
+    def lasers(self) -> list[Laser]:
+        """Return the lasers fired in the last turn (laser mode).
+
+        Returns:
+            List of :class:`~hisss.game.state.Laser` in the order they were fired
+            (by index of the shooting snake). Empty if no laser was fired.
+
+        Raises:
+            ValueError: If the game is closed.
+        """
+        if self.is_closed:
+            raise ValueError("Cannot call function on closed game")
+        result = []
+        for i in range(CPP_LIB.lib.num_lasers_cpp(self.state_p)):
+            info = np.zeros(shape=(5,), dtype=ct.c_int)
+            CPP_LIB.lib.laser_info_cpp(
+                self.state_p, i, info.ctypes.data_as(ct.POINTER(ct.c_int))
+            )
+            cells = np.zeros(shape=(int(info[4]), 2), dtype=ct.c_int)
+            CPP_LIB.lib.laser_cells_cpp(
+                self.state_p, i, cells.ctypes.data_as(ct.POINTER(ct.c_int))
+            )
+            result.append(
+                Laser(
+                    snake=int(info[0]),
+                    origin=(int(info[1]), int(info[2])),
+                    direction=int(info[3]),
+                    cells=[(int(x), int(y)) for x, y in cells],
+                )
+            )
+        return result
+
     def __del__(self):
-        if not self.is_closed:
-            self.close()
-            self.is_closed = True
+        self.close()
 
     def get_bool_board_matrix(self) -> np.ndarray:
         """Return the board occupancy matrix (constrictor mode only).
@@ -1239,7 +1385,7 @@ class BattleSnakeGame:
         food_pos_arr = self.food_pos()
         food_spawn_turns_arr = self.food_spawn_turns()
         food_list = [
-            [food_pos_arr[i, 0], food_pos_arr[i, 1]]
+            [int(food_pos_arr[i, 0]), int(food_pos_arr[i, 1])]
             for i in range(food_pos_arr.shape[0])
         ]
         snake_health = self.player_healths()
@@ -1263,8 +1409,10 @@ class BattleSnakeGame:
             snake_health=snake_health,
             snake_len=snake_len,
             turn=self.turns_played,
-            food_spawn_turns=list(food_spawn_turns_arr),
+            food_spawn_turns=food_spawn_turns_arr.tolist(),
             elimination_events=elimination_events if elimination_events else None,
+            hazards=[[int(x), int(y)] for x, y in np.argwhere(self.get_hazards())],
+            lasers=self.lasers(),
         )
         return state
 
@@ -1277,22 +1425,96 @@ class BattleSnakeGame:
         Args:
             state: Snapshot obtained from :meth:`get_state` (on any
                 compatible environment with the same config).
+
+        Raises:
+            ValueError: If the game is closed or the state does not fit the configuration of the game, for example
+                because of a different number of snakes or positions outside the board. The game is not changed then.
         """
+        if self.is_closed:
+            raise ValueError("Cannot call function on closed game")
+        self._validate_state(state)
+        self._set_state(state)
         self._cum_rewards = np.zeros(shape=(self.cfg.num_players,), dtype=float)
         self._last_actions = None
-        self._set_state(state)
+
+    def _validate_state(self, state: BattleSnakeState):
+        """Raise a ValueError if a state does not fit the configuration of this game."""
+        n, w, h = self.cfg.num_players, self.cfg.w, self.cfg.h
+
+        def off_board(cells) -> list:
+            return [c for c in cells if not (0 <= c[0] < w and 0 <= c[1] < h)]
+
+        for name in ["snakes_alive", "snake_health", "snake_len"]:
+            if len(getattr(state, name)) != n:
+                raise ValueError(
+                    f"state.{name} needs one entry for each of the {n} snakes, got {len(getattr(state, name))}"
+                )
+        if set(state.snake_pos) != set(range(n)):
+            raise ValueError(
+                f"state.snake_pos needs the bodies of the snakes 0 to {n - 1}, got the keys {list(state.snake_pos)}"
+            )
+        for p in range(n):
+            body = state.snake_pos[p]
+            if not body:
+                raise ValueError(f"The body of snake {p} is empty")
+            if not state.snakes_alive[p]:
+                continue  # the head of an eliminated snake may be outside the board
+            if off_board(body):
+                raise ValueError(
+                    f"The body of snake {p} is outside the board: {off_board(body)}"
+                )
+            num_cells = sum(
+                1
+                for i, c in enumerate(body)
+                if i == 0 or tuple(c) != tuple(body[i - 1])
+            )
+            if state.snake_len[p] < num_cells:
+                raise ValueError(
+                    f"The length {state.snake_len[p]} of snake {p} is smaller than its {num_cells} body cells"
+                )
+        if off_board(state.food_pos):
+            raise ValueError(f"Food is outside the board: {off_board(state.food_pos)}")
+        if state.food_spawn_turns is not None and len(state.food_spawn_turns) != len(
+            state.food_pos
+        ):
+            raise ValueError(
+                f"state.food_spawn_turns needs one entry for each of the {len(state.food_pos)} food, "
+                f"got {len(state.food_spawn_turns)}"
+            )
+        if state.hazards is not None and off_board(state.hazards):
+            raise ValueError(
+                f"Hazards are outside the board: {off_board(state.hazards)}"
+            )
+        for laser in state.lasers or []:
+            if not 0 <= laser.snake < n:
+                raise ValueError(f"A laser is fired by the unknown snake {laser.snake}")
+            if off_board(laser.cells):
+                raise ValueError(
+                    f"A laser hits cells outside the board: {off_board(laser.cells)}"
+                )
+        for p, event in (state.elimination_events or {}).items():
+            if not 0 <= p < n:
+                raise ValueError(
+                    f"An elimination event belongs to the unknown snake {p}"
+                )
+            if event.by is not None and event.by not in [
+                f"snake-{i}" for i in range(n)
+            ]:
+                raise ValueError(
+                    f"Snake {p} was eliminated by the unknown snake {event.by!r}"
+                )
 
     def _set_state(self, state: BattleSnakeState):
-        # close old state pointer
-        CPP_LIB.lib.close_cpp(self.state_p)
         # find the longest body, this determines the array shape
         snake_pos = {}  # we need a separate dict to not alter the config object
         body_lengths = []
         for s in range(self.cfg.num_players):
+            # A stacked tail can be given as repeated cells, as in the Battlesnake API. Only consecutive repeats are
+            # removed: the body of a snake that ran into itself contains its head twice.
             cur_snake_pos = []
             for pos in state.snake_pos[s]:
-                cur_snake_pos.append((pos[0], pos[1]))
-            cur_snake_pos = list(dict.fromkeys(cur_snake_pos))  # remove duplicates
+                if not cur_snake_pos or cur_snake_pos[-1] != (pos[0], pos[1]):
+                    cur_snake_pos.append((pos[0], pos[1]))
             snake_pos[s] = cur_snake_pos
             body_lengths.append(len(cur_snake_pos))
         max_body_len = max(body_lengths)
@@ -1328,11 +1550,15 @@ class BattleSnakeGame:
         food_spawn_turns_p = fst_arr.ctypes.data_as(ct.POINTER(ct.c_int))
         # hazards, we need to transpose because cpp uses flattened array (this is more efficient)
         hazard_arr = np.zeros(shape=(self.cfg.h, self.cfg.w), dtype=bool)
-        if self.cfg.init_hazards is not None:
-            for hazard_tile in self.cfg.init_hazards:
+        hazard_tiles = (
+            state.hazards if state.hazards is not None else self.cfg.init_hazards
+        )
+        if hazard_tiles is not None:
+            for hazard_tile in hazard_tiles:
                 hazard_arr[hazard_tile[1], hazard_tile[0]] = True
         hazards_p = hazard_arr.ctypes.data_as(ct.POINTER(ct.c_bool))
-        self.state_p = CPP_LIB.lib.init_cpp(
+        # The new state is built completely before the old one is freed, so that an error leaves the game unchanged
+        new_state_p = CPP_LIB.lib.init_cpp(
             self.cfg.w,
             self.cfg.h,
             self.cfg.num_players,
@@ -1355,12 +1581,34 @@ class BattleSnakeGame:
             self.cfg.shrink_n_turns,
             self.cfg.hazard_damage,
             hazards_p,
+            self.cfg.constrictor,
+            self.cfg.laser,
+            self.cfg.laser_body_damage,
+            self.cfg.laser_head_damage,
+            self.state_p,  # the game keeps its random number generators
         )
+        if not new_state_p:
+            raise ValueError("Not enough space to place snakes on the board")
         if state.elimination_events:
             for snake_id, event in state.elimination_events.items():
                 cause_int = CAUSE_STR_TO_INT.get(event.cause, 0)
                 killer_int = int(event.by.split("-")[1]) if event.by is not None else -1
                 CPP_LIB.lib.set_elim_info_cpp(
-                    self.state_p, snake_id, cause_int, killer_int, event.turn
+                    new_state_p, snake_id, cause_int, killer_int, event.turn
                 )
+        if state.lasers:
+            for laser in state.lasers:
+                cells = np.asarray(laser.cells, dtype=ct.c_int).reshape(-1, 2)
+                CPP_LIB.lib.add_laser_cpp(
+                    new_state_p,
+                    laser.snake,
+                    laser.origin[0],
+                    laser.origin[1],
+                    laser.direction,
+                    cells.shape[0],
+                    cells.ctypes.data_as(ct.POINTER(ct.c_int)),
+                )
+        CPP_LIB.lib.close_cpp(self.state_p)
+        self.state_p = new_state_p
+        self.turns_played = state.turn
         self.reset_saved_properties()

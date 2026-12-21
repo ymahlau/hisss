@@ -2,7 +2,7 @@ import unittest
 
 from hisss.game.battlesnake import DOWN, LEFT, RIGHT, UP, BattleSnakeGame
 from hisss.game.config import BattleSnakeConfig
-from hisss.game.encoding import BestBattleSnakeEncodingConfig
+from hisss.game.encoding import PresetBattleSnakeEncodingConfig
 from test.bootcamp.test_envs_3x3 import perform_choke_wrapped
 
 
@@ -157,7 +157,7 @@ class TestWrapped(unittest.TestCase):
             init_snake_pos=init_snake_pos,
             init_snake_len=init_snake_len,
             init_food_pos=[[0, 1]],
-            ec=BestBattleSnakeEncodingConfig(),
+            ec=PresetBattleSnakeEncodingConfig(),
         )
         gc.ec.include_board = False
         gc.ec.include_distance_map = True
@@ -174,7 +174,7 @@ class TestWrapped(unittest.TestCase):
         init_snake_pos = {0: [[0, 0]], 1: [[1, 0]]}
         init_snake_len = [3, 3]
         init_food_pos = [[1, 1]]
-        ec = BestBattleSnakeEncodingConfig()
+        ec = PresetBattleSnakeEncodingConfig()
         ec.centered = True
         ec.include_board = False
         gc = BattleSnakeConfig(

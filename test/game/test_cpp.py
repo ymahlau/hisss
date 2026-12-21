@@ -273,6 +273,7 @@ class TestStep(unittest.TestCase):
             w=105,
             h=1,
             init_snake_len=[3, 3],
+            all_actions_legal=False,
         )
         env = BattleSnakeGame(cfg=gc)
         actions = (RIGHT, RIGHT)
@@ -449,7 +450,8 @@ class TestStep(unittest.TestCase):
             num_food += str_repr.count("@")
             env.close()
         ratio = (num_food * 100) / (num_episodes * num_steps)
-        self.assertAlmostEqual(ratio, spawn_prob, delta=2.5)
+        # Same roll as the official rules: the effective spawn probability is (chance - 1) percent
+        self.assertAlmostEqual(ratio, spawn_prob - 1, delta=2.5)
 
     def test_copy(self):
         snake_spawns = {0: [[0, 1]], 1: [[1, 0]], 2: [[1, 2]], 3: [[2, 1]]}
@@ -539,7 +541,8 @@ class TestStep(unittest.TestCase):
         env.close()
 
     def test_state_info(self):
-        gc = BattleSnakeConfig(num_players=2)
+        # 7x7 uses fixed start positions: one food next to each snake and one in the center
+        gc = BattleSnakeConfig(num_players=2, w=7, h=7)
         env = BattleSnakeGame(cfg=gc)
         env.render()
         lengths = env.player_lengths()
@@ -599,13 +602,18 @@ class TestStep(unittest.TestCase):
             min_food=0,
             food_spawn_chance=100,
         )
-        env = BattleSnakeGame(cfg=gc)
-        env.render()
-        self.assertEqual(0, env.num_food())
-        env.step((UP, UP, UP, UP))
-        env.render()
-        self.assertEqual(1, env.num_food())
-        env.close()
+        # Same roll as the official rules: even with a spawn chance of 100, food spawns with a probability of 99%
+        num_spawned = []
+        for _ in range(5):
+            env = BattleSnakeGame(cfg=gc)
+            env.render()
+            self.assertEqual(0, env.num_food())
+            env.step((UP, UP, UP, UP))
+            env.render()
+            num_spawned.append(env.num_food())
+            env.close()
+        self.assertTrue(all(n in [0, 1] for n in num_spawned))
+        self.assertIn(1, num_spawned)
 
     def test_max_health(self):
         snake_spawns = {0: [[0, 0]], 1: [[1, 0]]}
@@ -700,6 +708,7 @@ class TestStep(unittest.TestCase):
             min_food=0,
             food_spawn_chance=0,
             init_snake_len=[3, 3],
+            all_actions_legal=False,
         )
         game = BattleSnakeGame(game_conf)
         game.render()

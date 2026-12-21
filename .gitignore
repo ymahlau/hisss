@@ -13,4 +13,7 @@ CMakeFiles/
 .venv
 docs/build
 docs/source/api
+docs/source/generated
 .skbuild-info.json
+docs/jupyter_execute
+tmp/

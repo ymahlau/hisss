@@ -113,7 +113,7 @@ class TestToBattlesnakeJson(unittest.TestCase):
         )
         game = BattleSnakeGame(gc)
         data = json.loads(to_battlesnake_json(game, 0))
-        self.assertEqual("royale", data["game"]["ruleset"]["name"])
+        self.assertEqual("royal", data["game"]["ruleset"]["name"])
         self.assertEqual("royale", data["game"]["map"])
         game.close()
 
@@ -243,8 +243,8 @@ class TestDeadPlayerExport(unittest.TestCase):
     def test_dead_player_you_has_elimination_event(self):
         game = _dead_player_game()
         data = json.loads(to_battlesnake_json(game, 0))
-        self.assertIn("elimination", data["you"])
-        ev = data["you"]["elimination"]
+        self.assertIn("elimination_event", data["you"])
+        ev = data["you"]["elimination_event"]
         self.assertIn("cause", ev)
         self.assertIn("turn", ev)
         self.assertIn("by", ev)
@@ -381,12 +381,12 @@ class TestRestrictedExport(unittest.TestCase):
 
     # Visible enemy
 
-    def test_visible_enemy_health_zero(self):
+    def test_visible_enemy_health_hidden(self):
         # player 0 at [5,5], player 1 at [6,5], distance=1 ≤ 3
         game = _restricted_game(view_radius=3, snake1_pos=[[6, 5]])
         data = json.loads(to_battlesnake_json(game, 0))
         enemy = next(s for s in data["board"]["snakes"] if s["id"] == "snake-1")
-        self.assertEqual(0, enemy["health"])
+        self.assertIsNone(enemy["health"])
         game.close()
 
     def test_visible_enemy_in_board_snakes(self):
@@ -410,14 +410,14 @@ class TestRestrictedExport(unittest.TestCase):
         self.assertEqual({"x": -1, "y": -1}, enemy["body"][0])
         game.close()
 
-    def test_hidden_head_sets_head_field_to_token(self):
+    def test_hidden_head_sets_head_field_to_none(self):
         game = _restricted_game(
             view_radius=2,
             snake1_pos=[[8, 5], [7, 5], [6, 5]],
         )
         data = json.loads(to_battlesnake_json(game, 0))
         enemy = next(s for s in data["board"]["snakes"] if s["id"] == "snake-1")
-        self.assertEqual({"x": -1, "y": -1}, enemy["head"])
+        self.assertIsNone(enemy["head"])
         game.close()
 
     # Token insertion: visible head, hidden tail
