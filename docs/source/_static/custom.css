@@ -1,0 +1,31 @@
+.bd-sidebar-primary {
+    width: 300px !important;
+    min-width: 300px !important;
+    flex: 0 0 300px !important;
+}
+
+.bd-sidebar-primary {
+    padding-left: 0 !important; /* Default is usually 1rem or more */
+}
+
+/* The paragraphs of each page fill the whole width of the text column. */
+.bd-article p {
+    text-align: justify;
+}
+
+/* The theme limits the page to 88rem, which leaves a narrow text column on a large screen. */
+.bd-page-width {
+    max-width: 98rem;
+}
+
+/* The square logo in the sidebar. */
+.navbar-brand.logo {
+    justify-content: center;
+}
+
+.navbar-brand img.logo__image {
+    width: 200px;
+    max-width: 100%;
+    height: auto;
+    border-radius: 12px;
+}
