@@ -3,8 +3,8 @@ from typing import Optional
 
 from hisss.game.encoding import (
     BattleSnakeEncodingConfig,
-    BestBattleSnakeEncodingConfig,
-    BestRestrictedEncodingConfig,
+    PresetBattleSnakeEncodingConfig,
+    PresetRestrictedEncodingConfig,
     SimpleBattleSnakeEncodingConfig,
 )
 from hisss.game.rewards import (
@@ -266,13 +266,13 @@ def encoding_layer_indices(game_cfg: BattleSnakeConfig) -> dict[str, int]:
 def duel_config() -> BattleSnakeConfig:
     """Creates a preset configuration for a standard 2-player Duel game.
 
-    Sets up an 11x11 board for 2 players using the best available encoding without
+    Sets up an 11x11 board for 2 players using the preset encoding without
     enemy compression. Uses the standard reward configuration.
 
     Returns:
         BattleSnakeConfig: The configured duel environment settings.
     """
-    ec = BestBattleSnakeEncodingConfig()
+    ec = PresetBattleSnakeEncodingConfig()
     ec.compress_enemies = False
     gc = BattleSnakeConfig(
         w=11,
@@ -290,13 +290,13 @@ def duel_config() -> BattleSnakeConfig:
 def standard_config() -> BattleSnakeConfig:
     """Creates a preset configuration for a standard 4-player game.
 
-    Sets up an 11x11 board for 4 players using the best available encoding.
+    Sets up an 11x11 board for 4 players using the preset encoding.
     Uses the kill-based reward configuration.
 
     Returns:
         BattleSnakeConfig: The configured standard environment settings.
     """
-    ec = BestBattleSnakeEncodingConfig()
+    ec = PresetBattleSnakeEncodingConfig()
     gc = BattleSnakeConfig(
         w=11,
         h=11,
@@ -319,7 +319,7 @@ def restricted_standard_config() -> BattleSnakeConfig:
     Returns:
         BattleSnakeConfig: The configured restricted environment settings.
     """
-    ec = BestRestrictedEncodingConfig()
+    ec = PresetRestrictedEncodingConfig()
     gc = BattleSnakeConfig(
         w=15,
         h=15,
@@ -343,7 +343,7 @@ def restricted_duel_config() -> BattleSnakeConfig:
     Returns:
         BattleSnakeConfig: The configured restricted duel environment settings.
     """
-    ec = BestRestrictedEncodingConfig()
+    ec = PresetRestrictedEncodingConfig()
     ec.compress_enemies = False
     gc = BattleSnakeConfig(
         w=15,

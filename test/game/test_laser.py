@@ -6,7 +6,7 @@ import numpy as np
 from hisss.game.battlesnake import DOWN, LEFT, RIGHT, UP, BattleSnakeGame
 from hisss.game.config import BattleSnakeConfig, encoding_layer_indices
 from hisss.game.encoding import (
-    BestRestrictedEncodingConfig,
+    PresetRestrictedEncodingConfig,
     SimpleBattleSnakeEncodingConfig,
 )
 from hisss.game.export import to_battlesnake_json
@@ -248,7 +248,7 @@ class TestLaser(unittest.TestCase):
     def test_laser_cells_visible_in_restricted_view(self):
         # snake 1 is far away from snake 0 (radius 2), but its body on the laser is revealed. The origin of the
         # laser is not visible for snake 1, so the shooter is not revealed.
-        ec = BestRestrictedEncodingConfig()
+        ec = PresetRestrictedEncodingConfig()
         ec.centered = False
         ec.include_lasers = True
         game = _laser_game(

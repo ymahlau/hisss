@@ -7,8 +7,8 @@ import numpy as np
 
 from hisss.game.config import BattleSnakeConfig
 from hisss.game.encoding import (
-    BestBattleSnakeEncodingConfig,
-    BestRestrictedEncodingConfig,
+    PresetBattleSnakeEncodingConfig,
+    PresetRestrictedEncodingConfig,
     SimpleBattleSnakeEncodingConfig,
     layers_per_player,
     num_layers_general,
@@ -66,7 +66,7 @@ class TestEncodingCPP(unittest.TestCase):
         env.close()
 
     def test_encoding_compressed(self):
-        ec = BestBattleSnakeEncodingConfig()
+        ec = PresetBattleSnakeEncodingConfig()
         gc = BattleSnakeConfig(
             w=7,
             h=7,
@@ -323,7 +323,7 @@ class TestEncodingCPP(unittest.TestCase):
         print(np_arr.shape)
 
     def test_centered_all(self):
-        conf = BestBattleSnakeEncodingConfig()
+        conf = PresetBattleSnakeEncodingConfig()
         conf.centered = True
         init_snake_pos = {
             0: [[0, 0], [1, 0], [2, 0], [3, 0]],
@@ -399,7 +399,7 @@ class TestEncodingCPP(unittest.TestCase):
             min_food=0,
             food_spawn_chance=0,
             init_snake_len=init_snake_len,
-            ec=BestBattleSnakeEncodingConfig(),
+            ec=PresetBattleSnakeEncodingConfig(),
         )
         gc.ec.include_tail_distance = True
         game = BattleSnakeGame(gc)
@@ -468,7 +468,7 @@ class TestEncodingCPP(unittest.TestCase):
             min_food=0,
             food_spawn_chance=0,
             init_snake_len=init_snake_len,
-            ec=BestBattleSnakeEncodingConfig(include_next_food=True),
+            ec=PresetBattleSnakeEncodingConfig(include_next_food=True),
         )
         gc.ec.fixed_food_spawn_chance = 100
         gc.ec.include_num_food_on_board = True
@@ -493,7 +493,7 @@ class TestRestrictedViewFoodSpawn(unittest.TestCase):
 
     def _make_game(self):
         # 11x11 board, player 0 head at [5,5], food at [0,0] (distance=10 > radius=3)
-        ec = BestRestrictedEncodingConfig()
+        ec = PresetRestrictedEncodingConfig()
         gc = BattleSnakeConfig(
             w=11,
             h=11,

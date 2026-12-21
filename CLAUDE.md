@@ -49,7 +49,7 @@ The codebase has three layers:
 
 - `BattleSnakeGame` (`game/battlesnake.py`): Main environment class. Holds a C++ game pointer (`state_p`); all heavy computation happens in C++. **Always call `env.close()` when done** — the C++ object is heap-allocated and must be freed explicitly. `__del__` is a fallback but not guaranteed.
 - `BattleSnakeConfig` (`game/config.py`): Dataclass configuring board size, players, food, game mode (wrapped/royale/constrictor/hazards), reward function, and encoding. Preset constructors: `duel_config()`, `standard_config()`, `restricted_duel_config()`, `restricted_standard_config()`.
-- `BattleSnakeEncodingConfig` (`game/encoding.py`): Configures observation tensor shape and channel layout. Variants: `Simple`, `Vanilla`, `Best`, `BestRestricted`.
+- `BattleSnakeEncodingConfig` (`game/encoding.py`): Configures observation tensor shape and channel layout. Variants: `Simple`, `Vanilla`, `Preset`, `PresetRestricted`.
 - Reward configs (`game/rewards.py`): `StandardBattleSnakeRewardConfig`, `KillBattleSnakeRewardConfig`, `CooperationBattleSnakeRewardConfig`.
 - Nash equilibrium (`equilibria/nash.py`): `calculate_nash_equilibrium()` wraps the C++ solver; falls back to uniform mixing on error.
 - `shared.py`: `step_with_draw_prevention()` and `action_kills_player()` utilities used by external agents.

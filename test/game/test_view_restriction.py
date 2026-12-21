@@ -5,7 +5,7 @@ import numpy as np
 
 from hisss.game.battlesnake import RIGHT, UP, BattleSnakeGame
 from hisss.game.config import BattleSnakeConfig
-from hisss.game.encoding import BestRestrictedEncodingConfig
+from hisss.game.encoding import PresetRestrictedEncodingConfig
 
 LAYERS = [
     "current_food",
@@ -18,7 +18,7 @@ LAYERS = [
 
 
 def _game(centered: bool, wrapped: bool, flatten: bool = False) -> BattleSnakeGame:
-    ec = BestRestrictedEncodingConfig()
+    ec = PresetRestrictedEncodingConfig()
     ec.centered = centered
     ec.include_board = not wrapped
     ec.include_hazards = True

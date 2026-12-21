@@ -174,7 +174,7 @@ class VanillaBattleSnakeEncodingConfig(BattleSnakeEncodingConfig):
 
 
 @dataclass
-class BestBattleSnakeEncodingConfig(BattleSnakeEncodingConfig):
+class PresetBattleSnakeEncodingConfig(BattleSnakeEncodingConfig):
     include_current_food: bool = field(default=True)
     include_next_food: bool = field(default=False)
     include_board: bool = field(default=True)
@@ -223,7 +223,7 @@ class SimpleConstrictorEncodingConfig(BattleSnakeEncodingConfig):
 
 
 @dataclass
-class BestConstrictorEncodingConfig(BattleSnakeEncodingConfig):
+class PresetConstrictorEncodingConfig(BattleSnakeEncodingConfig):
     include_current_food: bool = field(default=False)
     include_next_food: bool = field(default=False)
     include_board: bool = field(default=True)
@@ -248,7 +248,7 @@ class BestConstrictorEncodingConfig(BattleSnakeEncodingConfig):
 
 # Restricted Mode #####################################################
 @dataclass
-class BestRestrictedEncodingConfig(BattleSnakeEncodingConfig):
+class PresetRestrictedEncodingConfig(BattleSnakeEncodingConfig):
     include_current_food: bool = field(default=True)
     include_next_food: bool = field(default=False)
     include_board: bool = field(default=True)
