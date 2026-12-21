@@ -149,4 +149,4 @@ Hisss is licensed under the [MIT License](LICENSE).
 
 Also check out my other repositories:
 * [**💡 fdtdx**](https://github.com/ymahlau/fdtdx) - Electromagnetic FDTD Simulations in JAX. ![Stars](https://img.shields.io/github/stars/ymahlau/fdtdx?style=social)
-* [**🔮 bonni**](https://github.com/ymahlau/fdtdx) - Bayesian Optimization via Neural Network surrogates and Interior Point Optimization ![Stars](https://img.shields.io/github/stars/ymahlau/bonni?style=social)
+* [**🔮 bonni**](https://github.com/ymahlau/bonni) - Bayesian Optimization via Neural Network surrogates and Interior Point Optimization ![Stars](https://img.shields.io/github/stars/ymahlau/bonni?style=social)
