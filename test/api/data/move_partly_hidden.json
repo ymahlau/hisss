@@ -1,0 +1,195 @@
+{
+ "game": {
+  "id": "game-f9ec9946df29443db81955d863bbfd08",
+  "ruleset": {
+   "name": "standard",
+   "version": "v1.0.0",
+   "settings": {
+    "foodSpawnChance": 15,
+    "minimumFood": 1,
+    "hazardDamagePerTurn": 14,
+    "royale": {
+     "shrinkEveryNTurns": 25
+    },
+    "squad": {
+     "allowBodyCollisions": true,
+     "sharedElimination": true,
+     "sharedHealth": true,
+     "sharedLength": true
+    },
+    "viewRadius": 5,
+    "laser": {
+     "enabled": true,
+     "bodyDamage": 10,
+     "headDamage": 50
+    }
+   }
+  },
+  "timeout": 500,
+  "source": "engine"
+ },
+ "turn": 7,
+ "board": {
+  "height": 15,
+  "width": 15,
+  "food": [],
+  "hazards": [],
+  "snakes": [
+   {
+    "id": "snake-73e834d0f14a46b1811e77ec16ec3386",
+    "name": "rec0",
+    "health": null,
+    "latency": "1",
+    "body": [
+     {
+      "x": -1,
+      "y": -1
+     },
+     {
+      "x": 2,
+      "y": 8
+     },
+     {
+      "x": -1,
+      "y": -1
+     }
+    ],
+    "length": 3,
+    "elimination_event": null,
+    "head": null,
+    "squad": null,
+    "customizations": {
+     "head": null,
+     "tail": null,
+     "color": [
+      255,
+      0,
+      0
+     ]
+    }
+   },
+   {
+    "id": "snake-73aa2379643141beab95e133d893c96b",
+    "name": "rec1",
+    "health": null,
+    "latency": "1",
+    "body": [
+     {
+      "x": -1,
+      "y": -1
+     }
+    ],
+    "length": 1,
+    "elimination_event": null,
+    "head": null,
+    "squad": null,
+    "customizations": {
+     "head": null,
+     "tail": null,
+     "color": [
+      255,
+      0,
+      0
+     ]
+    }
+   },
+   {
+    "id": "snake-bd8b068e8f8145fa9cfc18dee5277d34",
+    "name": "rec2",
+    "health": null,
+    "latency": "1",
+    "body": [
+     {
+      "x": -1,
+      "y": -1
+     }
+    ],
+    "length": 1,
+    "elimination_event": null,
+    "head": null,
+    "squad": null,
+    "customizations": {
+     "head": null,
+     "tail": null,
+     "color": [
+      255,
+      0,
+      0
+     ]
+    }
+   },
+   {
+    "id": "snake-ea5eeaeba55d45acad18711d978802d3",
+    "name": "rec3",
+    "health": 93,
+    "latency": "1",
+    "body": [
+     {
+      "x": 4,
+      "y": 11
+     },
+     {
+      "x": 4,
+      "y": 12
+     },
+     {
+      "x": 5,
+      "y": 12
+     }
+    ],
+    "length": 3,
+    "elimination_event": null,
+    "head": {
+     "x": 4,
+     "y": 11
+    },
+    "squad": null,
+    "customizations": {
+     "head": null,
+     "tail": null,
+     "color": [
+      255,
+      0,
+      0
+     ]
+    }
+   }
+  ]
+ },
+ "you": {
+  "id": "snake-ea5eeaeba55d45acad18711d978802d3",
+  "name": "rec3",
+  "health": 93,
+  "latency": "1",
+  "body": [
+   {
+    "x": 4,
+    "y": 11
+   },
+   {
+    "x": 4,
+    "y": 12
+   },
+   {
+    "x": 5,
+    "y": 12
+   }
+  ],
+  "length": 3,
+  "elimination_event": null,
+  "head": {
+   "x": 4,
+   "y": 11
+  },
+  "squad": null,
+  "customizations": {
+   "head": null,
+   "tail": null,
+   "color": [
+    255,
+    0,
+    0
+   ]
+  }
+ }
+}

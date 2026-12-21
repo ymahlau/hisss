@@ -334,6 +334,36 @@ def restricted_standard_config() -> BattleSnakeConfig:
     return gc
 
 
+def blackout27_config(num_players: int = 4) -> BattleSnakeConfig:
+    """Creates the configuration of the Battlesnake Blackout 2027 competition.
+
+    Sets up a 15x15 board where every snake sees the cells within a radius of 5 around its head (restricted view) and
+    every snake that eats food fires a laser (laser mode). All other rules are the standard rules.
+
+    Args:
+        num_players: Number of snakes.
+
+    Returns:
+        BattleSnakeConfig: The configured Blackout settings.
+    """
+    ec = PresetRestrictedEncodingConfig()
+    ec.include_lasers = True
+    gc = BattleSnakeConfig(
+        w=15,
+        h=15,
+        num_players=num_players,
+        min_food=1,
+        food_spawn_chance=15,
+        ec=ec,
+        reward_cfg=KillBattleSnakeRewardConfig()
+        if num_players <= 4
+        else StandardBattleSnakeRewardConfig(),
+        view_radius=5,
+        laser=True,
+    )
+    return gc
+
+
 def restricted_duel_config() -> BattleSnakeConfig:
     """Creates a preset configuration for a 2-player Restricted Duel game.
 
