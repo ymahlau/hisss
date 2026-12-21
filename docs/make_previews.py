@@ -1,12 +1,13 @@
 """Draws the preview images of the tiles on the overview pages of the documentation.
 
-Run it from the root of the repository: ``python docs/make_previews.py``. The images are written to
-``docs/source/_static/previews``.
+Run it from the root of the repository: ``python docs/make_previews.py``, or ``python docs/make_previews.py batch``
+for single previews. The images are written to ``docs/source/_static/previews``.
 """
 
 import html
 import json
 import random
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -144,6 +145,32 @@ def nash() -> None:
     save("nash", game.draw(size=SIZE, sidebar=False))
 
 
+def batch() -> None:
+    # nine games of a batch, in a grid
+    config = hisss.standard_config()
+    config.all_actions_legal = False
+    games = hisss.BattleSnakeBatch(config, num_games=9, seed=3)
+    rng = np.random.default_rng(3)
+    for _ in range(25):
+        scores = rng.random((9, 4, 4)) * games.legal_actions()
+        games.step(scores.argmax(axis=-1))
+    size, gap = 94, 6
+    # a lighter background separates the boards
+    parts = [f'<rect width="{SIZE}" height="{SIZE}" fill="rgb(90,90,108)"/>']
+    for i in range(9):
+        game = games.game(i)
+        svg = game.draw(size=size, sidebar=False).svg
+        game.close()
+        x, y = 3 + (i % 3) * (size + gap), 3 + (i // 3) * (size + gap)
+        parts.append(svg.replace("<svg ", f'<svg x="{x}" y="{y}" ', 1))
+    games.close()
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}" '
+        f'viewBox="0 0 {SIZE} {SIZE}">{"".join(parts)}</svg>'
+    )
+    (OUT / "batch.svg").write_text(svg)
+
+
 def reinforcement_learning() -> None:
     # three layers of an observation as heat maps
     config = hisss.BattleSnakeConfig(
@@ -221,8 +248,8 @@ def export() -> None:
 
 
 if __name__ == "__main__":
-    OUT.mkdir(parents=True, exist_ok=True)
-    for make in [
+    # all previews, or only the previews named on the command line
+    previews = [
         wrapped,
         royale,
         constrictor,
@@ -230,8 +257,13 @@ if __name__ == "__main__":
         restricted,
         rules,
         nash,
+        batch,
         reinforcement_learning,
         export,
-    ]:
-        make()
-        print("drew", make.__name__)
+    ]
+    names = sys.argv[1:]
+    OUT.mkdir(parents=True, exist_ok=True)
+    for make in previews:
+        if not names or make.__name__ in names:
+            make()
+            print("drew", make.__name__)

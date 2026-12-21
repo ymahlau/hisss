@@ -91,6 +91,17 @@ obs, perm, inv_perm = env.get_obs(symmetry=1)  # specify the symmetry you want f
 ```
 You can get the transformed observation by specifying the symmetry as shown in the example above. You will always get the action permutation and inverse permutation as an additional output of the step function, since with a symmetry applied the policy needs to be carefully permutated as well to keep everything correct.
 
+## Batched Simulation
+
+For training, `hisss.BattleSnakeBatch` steps and encodes many games together in C++, spread over all CPU cores. All
+inputs and outputs are NumPy arrays with one row per game, and a game that ends is reset automatically.
+```python
+batch = hisss.BattleSnakeBatch(hisss.standard_config(), num_games=1024)
+obs, _, _ = batch.get_obs()                    # shape (games, snakes, width, height, layers)
+rewards, done = batch.step(actions)            # actions of shape (games, snakes)
+batch.close()
+```
+
 ## Battlesnake Blackout
 
 For the Battlesnake Blackout competition (restricted view and lasers on a 15x15 board), `hisss.api` contains everything

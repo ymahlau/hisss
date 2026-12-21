@@ -1,11 +1,19 @@
 Advanced Topics
 ===============
 
-These tutorials cover reinforcement learning, game-theoretic search and the exchange of game states with other
-programs.
+These tutorials cover batched simulation, reinforcement learning, game-theoretic search and the exchange of game
+states with other programs.
 
 .. grid:: 1 2 3 3
    :gutter: 3
+
+   .. grid-item-card:: Batched Simulation
+      :link: batch
+      :link-type: doc
+      :img-top: ../_static/previews/batch.svg
+      :class-card: hisss-tile
+
+      Step and encode many games together in C++, spread over all CPU cores.
 
    .. grid-item-card:: Reinforcement Learning
       :link: reinforcement_learning
@@ -35,6 +43,7 @@ programs.
    :maxdepth: 1
    :hidden:
 
+   batch
    reinforcement_learning
    nash
    export

@@ -11,12 +11,14 @@ Game
 
 A ``BattleSnakeGame`` holds the state of a game and performs the steps. The actions of the snakes are the constants
 ``hisss.UP``, ``hisss.RIGHT``, ``hisss.DOWN`` and ``hisss.LEFT``, which are the integers 0 to 3. ``play`` plays a
-whole game, in which every snake chooses its actions with a policy.
+whole game, in which every snake chooses its actions with a policy. ``BattleSnakeBatch`` steps and encodes many
+games together in C++, in parallel threads.
 
 .. autosummary::
    :toctree: generated
 
    BattleSnakeGame
+   BattleSnakeBatch
    set_seed
    play
    random_policy
