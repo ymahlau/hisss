@@ -12,12 +12,11 @@
 #define DOWN 2
 #define LEFT 3
 
-void set_seed_utils(int seed);
-int rand_int(int n);  // uniform random integer in [0, n)
+int rand_int(mt19937& rng, int n);  // uniform random integer in [0, n)
 
 //initialization
-bool place_snakes(int w, int h, int num_snakes, deque<Coord>& heads);
-list<Coord> place_initial_food(int w, int h, int num_snakes, const vector<Coord>& snake_heads);
+bool place_snakes(int w, int h, int num_snakes, deque<Coord>& heads, mt19937& rng);
+list<Coord> place_initial_food(int w, int h, int num_snakes, const vector<Coord>& snake_heads, mt19937& rng);
 deque<deque<Coord>> spawn_on_pos(const int* pos, const int* snake_body_lengths, int num_snakes, int max_body_length);
 list<Coord> food_on_pos(int* pos, int num_food);
 

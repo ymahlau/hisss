@@ -66,8 +66,12 @@ class CPPLibrary:
             ct.c_bool,  # laser_enabled
             ct.c_int,  # laser_body_damage
             ct.c_int,  # laser_head_damage
+            ct.POINTER(
+                Struct
+            ),  # rng_source, the game whose random number generators are continued, or None
         ]
         self.lib.init_cpp.restype = ct.POINTER(Struct)
+        self.lib.set_game_seed_cpp.argtypes = [ct.POINTER(Struct), ct.c_int]
         self.lib.close_cpp.argtypes = [ct.POINTER(Struct)]
         self.lib.str_cpp.argtypes = [
             ct.POINTER(Struct),

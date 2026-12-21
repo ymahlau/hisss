@@ -8,13 +8,35 @@
 #include "../header/battlesnake.h"
 #include "../header/battlesnake_helper.h"
 
+#include <mutex>
+
 using namespace std;
 
-random_device rd_utils_gym;
-mt19937 gen_utils_gym(rd_utils_gym());
+// Templates of the random number generators of new games. Every new game copies them (see init), afterwards a game
+// only uses its own generators. The mutex makes the creation of games thread-safe.
+static random_device global_random_device;
+static mt19937 global_rng(global_random_device());
+static mt19937 global_rng_royale(global_random_device());
+static std::mutex global_rng_mutex;
 
-void set_seed_gym(int seed){
-    gen_utils_gym.seed(seed);
+void set_global_seed(int seed){
+    std::lock_guard<std::mutex> lock(global_rng_mutex);
+    global_rng.seed(seed);
+    global_rng_royale.seed(seed);
+}
+
+static void new_game_rngs(mt19937& rng, mt19937& rng_royale){
+    std::lock_guard<std::mutex> lock(global_rng_mutex);
+    rng = global_rng;
+    rng_royale = global_rng_royale;
+    // the templates continue with an independent stream, such that the next game is different
+    global_rng.seed(global_rng());
+    global_rng_royale.seed(global_rng_royale());
+}
+
+void set_game_seed(GameState* state, int seed){
+    state->rng.seed(seed);
+    state->rng_royale.seed(seed);
 }
 
 Snake::Snake(
@@ -136,7 +158,9 @@ GameState::GameState(const GameState& other):
     food(other.food),
     food_spawn_turns(other.food_spawn_turns),
     hazards(other.hazards),
-    lasers(other.lasers)
+    lasers(other.lasers),
+    rng(other.rng),
+    rng_royale(other.rng_royale)
 {
     turn = other.turn;
     w = other.w;
@@ -204,6 +228,8 @@ GameState& GameState::operator=(const GameState& other){
     laser_body_damage = other.laser_body_damage;
     laser_head_damage = other.laser_head_damage;
     lasers = other.lasers;
+    rng = other.rng;
+    rng_royale = other.rng_royale;
     return *this;
 }
 
@@ -233,13 +259,21 @@ GameState* init(
         bool constrictor,
         bool laser_enabled,
         int laser_body_damage,
-        int laser_head_damage
+        int laser_head_damage,
+        GameState* rng_source  // the new game continues its random numbers, a copy of the templates if nullptr
 ){
+    mt19937 rng, rng_royale;
+    if (rng_source != nullptr){
+        rng = rng_source->rng;
+        rng_royale = rng_source->rng_royale;
+    } else {
+        new_game_rngs(rng, rng_royale);
+    }
     // snake spawns. Returns nullptr if the snakes cannot be placed
     deque<deque<Coord>> snake_qs;
     if (spawn_snakes_randomly){
         deque<Coord> heads;
-        if (not place_snakes(w, h, num_snakes, heads)) return nullptr;
+        if (not place_snakes(w, h, num_snakes, heads, rng)) return nullptr;
         for (int i = 0; i < num_snakes; i++){
             deque<Coord> q;
             q.push_back(heads[i]);
@@ -258,7 +292,7 @@ GameState* init(
         for (int i = 0; i < num_snakes; i++){
             snake_heads.push_back(snake_qs[i].front());
         }
-        food_list = place_initial_food(w, h, num_snakes, snake_heads);
+        food_list = place_initial_food(w, h, num_snakes, snake_heads, rng);
         for (size_t i = 0; i < food_list.size(); i++)
             food_spawn_turns_list.push_back(init_turns_played);
     } else {
@@ -282,12 +316,16 @@ GameState* init(
                                   snake_alive, snake_health, snake_len, max_health, wrapped,
                                   royale, shrink_n_turns, hazard_damage, init_hazard_vec,
                                   constrictor, laser_enabled, laser_body_damage, laser_head_damage);
+    state_p->rng = rng;
+    state_p->rng_royale = rng_royale;
     return state_p;
 }
 
 
 GameState* clone(GameState* state){
     auto* copy = new GameState(*state);
+    // a copy has its own random numbers, like a new game
+    new_game_rngs(copy->rng, copy->rng_royale);
     return copy;
 }
 
@@ -547,16 +585,16 @@ void maybe_update_hazards(GameState* state){
     if (max_x < 0) return;  // whole board is already hazard
     //determine direction for shrinking and do it
     std::uniform_int_distribution<int> dist(0, 3);
-    int rng = dist(gen_utils_gym);
-    if (rng == 0){
+    int side = dist(state->rng_royale);
+    if (side == 0){
         for (int y = 0; y < state->h; y++){
             state->hazards[y * state->w + min_x] = true;
         }
-    } else if (rng == 1){
+    } else if (side == 1){
         for (int y = 0; y < state->h; y++){
             state->hazards[y * state->w + max_x] = true;
         }
-    } else if (rng == 2){
+    } else if (side == 2){
         for (int x = 0; x < state->w; x++){
             state->hazards[min_y * state->w + x] = true;
         }

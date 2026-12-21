@@ -138,7 +138,9 @@ class TestState(unittest.TestCase):
                         )
                         step_seed = rng.randrange(10**6)
                         for g in (game, restored):
-                            hisss.set_seed(step_seed)
+                            g.set_seed(
+                                step_seed
+                            )  # the same random numbers in both games
                             g.step(actions)
                         self.assert_same_game(game, restored)
                         restored.close()

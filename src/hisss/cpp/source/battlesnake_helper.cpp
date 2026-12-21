@@ -9,16 +9,9 @@
 #include <algorithm>
 #include <cstdlib>
 
-random_device rd_utils;
-mt19937 gen_utils(rd_utils());
-
-void set_seed_utils(int seed){
-    gen_utils.seed(seed);
-}
-
-int rand_int(int n){
+int rand_int(mt19937& rng, int n){
     std::uniform_int_distribution<int> dist(0, n - 1);
-    return dist(gen_utils);
+    return dist(rng);
 }
 
 const int BOARD_SIZE_SMALL = 7;
@@ -58,27 +51,27 @@ vector<Coord> unoccupied_points(
 }
 
 // choose n distinct random elements (n <= points.size())
-vector<Coord> choose_distinct(vector<Coord> points, int n){
+vector<Coord> choose_distinct(vector<Coord> points, int n, mt19937& rng){
     vector<Coord> result;
     for (int i = 0; i < n; i++){
-        int idx = i + rand_int((int) points.size() - i);
+        int idx = i + rand_int(rng, (int) points.size() - i);
         std::swap(points[i], points[idx]);
         result.push_back(points[i]);
     }
     return result;
 }
 
-bool place_snakes_fixed(int w, int num_snakes, deque<Coord>& heads){
+bool place_snakes_fixed(int w, int num_snakes, deque<Coord>& heads, mt19937& rng){
     int mn = 1;
     int md = (w - 1) / 2;
     int mx = w - 2;
     vector<Coord> corner_points = {{mn, mn}, {mn, mx}, {mx, mn}, {mx, mx}};
     vector<Coord> cardinal_points = {{mn, md}, {md, mn}, {md, mx}, {mx, md}};
     if (num_snakes > 8) return false;
-    std::shuffle(corner_points.begin(), corner_points.end(), gen_utils);
-    std::shuffle(cardinal_points.begin(), cardinal_points.end(), gen_utils);
+    std::shuffle(corner_points.begin(), corner_points.end(), rng);
+    std::shuffle(cardinal_points.begin(), cardinal_points.end(), rng);
     vector<Coord> starting_positions;
-    if (rand_int(2) == 0){
+    if (rand_int(rng, 2) == 0){
         starting_positions.insert(starting_positions.end(), corner_points.begin(), corner_points.end());
         starting_positions.insert(starting_positions.end(), cardinal_points.begin(), cardinal_points.end());
     } else {
@@ -89,7 +82,7 @@ bool place_snakes_fixed(int w, int num_snakes, deque<Coord>& heads){
     return true;
 }
 
-bool place_many_snakes_distributed(int w, int h, int num_snakes, deque<Coord>& heads){
+bool place_many_snakes_distributed(int w, int h, int num_snakes, deque<Coord>& heads, mt19937& rng){
     if (num_snakes > 16) return false;
     int quad_h_space = w / 2;
     int quad_v_space = h / 2;
@@ -108,10 +101,10 @@ bool place_many_snakes_distributed(int w, int h, int num_snakes, deque<Coord>& h
         quads[3].emplace_back(w - p.first - 1, h - p.second - 1);
     }
     // rotate through the quadrants, within a quadrant a random free position is taken
-    int current_quad = rand_int(4);
+    int current_quad = rand_int(rng, 4);
     for (int i = 0; i < num_snakes; i++){
         vector<Coord>& quad = quads[current_quad];
-        int idx = rand_int((int) quad.size());
+        int idx = rand_int(rng, (int) quad.size());
         heads.push_back(quad[idx]);
         quad.erase(quad.begin() + idx);
         current_quad = (current_quad + 1) % 4;
@@ -119,7 +112,7 @@ bool place_many_snakes_distributed(int w, int h, int num_snakes, deque<Coord>& h
     return true;
 }
 
-bool place_snakes_randomly(int w, int h, int num_snakes, deque<Coord>& heads){
+bool place_snakes_randomly(int w, int h, int num_snakes, deque<Coord>& heads, mt19937& rng){
     Coord center((w - 1) / 2, (h - 1) / 2);
     list<Coord> no_food;
     vector<Coord> no_heads;
@@ -131,20 +124,20 @@ bool place_snakes_randomly(int w, int h, int num_snakes, deque<Coord>& heads){
             if ((p.first + p.second) % 2 == 0 and p != center) points.push_back(p);
         }
         if (points.empty()) return false;
-        heads.push_back(points[rand_int((int) points.size())]);
+        heads.push_back(points[rand_int(rng, (int) points.size())]);
     }
     return true;
 }
 
-bool place_snakes(int w, int h, int num_snakes, deque<Coord>& heads){
+bool place_snakes(int w, int h, int num_snakes, deque<Coord>& heads, mt19937& rng){
     // Same case distinction as the official rules (rules.PlaceSnakesAutomatically)
     heads.clear();
     if (w == h){
         if (num_snakes > 8 and w < BOARD_SIZE_SMALL) return false;
-        if (num_snakes <= 8 and w >= BOARD_SIZE_SMALL) return place_snakes_fixed(w, num_snakes, heads);
-        if (w >= BOARD_SIZE_MEDIUM) return place_many_snakes_distributed(w, h, num_snakes, heads);
+        if (num_snakes <= 8 and w >= BOARD_SIZE_SMALL) return place_snakes_fixed(w, num_snakes, heads, rng);
+        if (w >= BOARD_SIZE_MEDIUM) return place_many_snakes_distributed(w, h, num_snakes, heads, rng);
     }
-    return place_snakes_randomly(w, h, num_snakes, heads);
+    return place_snakes_randomly(w, h, num_snakes, heads, rng);
 }
 
 deque<deque<Coord>> spawn_on_pos(const int* pos, const int* snake_body_lengths, int num_snakes, int max_body_length){
@@ -163,7 +156,7 @@ deque<deque<Coord>> spawn_on_pos(const int* pos, const int* snake_body_lengths, 
     return result;
 }
 
-list<Coord> place_food_fixed(int w, int h, int num_snakes, const vector<Coord>& snake_heads){
+list<Coord> place_food_fixed(int w, int h, int num_snakes, const vector<Coord>& snake_heads, mt19937& rng){
     // Same as the official rules (rules.PlaceFoodFixed)
     list<Coord> food;
     Coord center((w - 1) / 2, (h - 1) / 2);
@@ -194,7 +187,7 @@ list<Coord> place_food_fixed(int w, int h, int num_snakes, const vector<Coord>& 
                 valid_coords.push_back(p);
             }
             if (not valid_coords.empty()){
-                food.push_back(valid_coords[rand_int((int) valid_coords.size())]);
+                food.push_back(valid_coords[rand_int(rng, (int) valid_coords.size())]);
             }
         }
     }
@@ -203,13 +196,13 @@ list<Coord> place_food_fixed(int w, int h, int num_snakes, const vector<Coord>& 
     return food;
 }
 
-list<Coord> place_initial_food(int w, int h, int num_snakes, const vector<Coord>& snake_heads){
-    if (w == h and w >= BOARD_SIZE_SMALL) return place_food_fixed(w, h, num_snakes, snake_heads);
+list<Coord> place_initial_food(int w, int h, int num_snakes, const vector<Coord>& snake_heads, mt19937& rng){
+    if (w == h and w >= BOARD_SIZE_SMALL) return place_food_fixed(w, h, num_snakes, snake_heads, rng);
     // random placement of one food per snake
     list<Coord> food;
     vector<Coord> points = unoccupied_points(w, h, snake_heads, snake_heads, food, true);
     int n = std::min(num_snakes, (int) points.size());
-    for (const Coord& p: choose_distinct(points, n)) food.push_back(p);
+    for (const Coord& p: choose_distinct(points, n, rng)) food.push_back(p);
     return food;
 }
 
@@ -274,13 +267,13 @@ void maybe_spawn_food(GameState* state) {
     int n_to_place = 0;
     if (num_food < state->min_food){
         n_to_place = state->min_food - num_food;
-    } else if (state->food_spawn_chance > 0 and (100 - rand_int(100)) < state->food_spawn_chance){
+    } else if (state->food_spawn_chance > 0 and (100 - rand_int(state->rng, 100)) < state->food_spawn_chance){
         n_to_place = 1;
     }
     if (n_to_place == 0) return;
     vector<Coord> points = food_spawn_points(state);
     n_to_place = std::min(n_to_place, (int) points.size());
-    for (const Coord& p: choose_distinct(points, n_to_place)){
+    for (const Coord& p: choose_distinct(points, n_to_place, state->rng)){
         state->food.push_back(p);
         state->food_spawn_turns.push_back(state->turn);
     }

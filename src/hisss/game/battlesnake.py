@@ -30,9 +30,12 @@ if TYPE_CHECKING:
 
 
 def set_seed(seed: int):
-    """Seed the random number generator of the simulation. The simulation uses random numbers for the start
-    positions, the food and the shrinking of the board in the royale mode. With the same seed and the same actions,
-    a game is the same every time.
+    """Seed the random numbers of new games. The simulation uses random numbers for the start positions, the food and
+    the shrinking of the board in the royale mode. With the same seed and the same actions, a game created after this
+    call is the same every time.
+
+    Every game has its own random number generators: a new game copies the seeded generators, which then continue
+    with an independent stream for the next game. :meth:`BattleSnakeGame.set_seed` seeds an existing game.
 
     Args:
         seed: The seed.
@@ -102,7 +105,7 @@ class BattleSnakeGame:
             # this is the first time the game was started, run post init and validate
             post_init_battlesnake_cfg(self.cfg)
             validate_battlesnake_cfg(self.cfg)
-            self._init_cpp()
+            self.state_p = self._init_cpp()
         # attributes for saving the current game state
         self.obs_dict: dict[int, np.ndarray] = dict()
         self.available_actions_save: dict[int, list[int]] = dict()
@@ -172,7 +175,10 @@ class BattleSnakeGame:
         illegal_action_set = all_action_set - available_joint_action_set
         return list(illegal_action_set)
 
-    def _init_cpp(self):
+    def _init_cpp(self, rng_source=None):
+        """Create a new C++ game state from the config and return it. The new state continues the random number
+        generators of ``rng_source``, or copies the generators of hisss.set_seed if it is None.
+        """
         # snakes
         spawn_snakes_randomly = True if self.cfg.init_snake_pos is None else False
         if self.cfg.init_snake_pos is not None:
@@ -244,7 +250,7 @@ class BattleSnakeGame:
                 hazard_arr[hazard_tile[1], hazard_tile[0]] = True
         hazards_p = hazard_arr.ctypes.data_as(ct.POINTER(ct.c_bool))
         # c++ call
-        self.state_p = CPP_LIB.lib.init_cpp(
+        state_p = CPP_LIB.lib.init_cpp(
             self.cfg.w,
             self.cfg.h,
             self.cfg.num_players,
@@ -271,9 +277,11 @@ class BattleSnakeGame:
             self.cfg.laser,
             self.cfg.laser_body_damage,
             self.cfg.laser_head_damage,
+            rng_source,
         )
-        if not self.state_p:
+        if not state_p:
             raise ValueError("Not enough space to place snakes on the board")
+        return state_p
 
     def reset_saved_properties(self):
         """Clear all intra-turn caches (observations, available actions, player lists).
@@ -402,7 +410,8 @@ class BattleSnakeGame:
 
         The copy shares the same :attr:`cfg` reference but has its own C++
         game-state object, cumulative rewards, and caches.  Both the original
-        and the copy must be closed independently.
+        and the copy must be closed independently. Like a new game, the copy gets new random number generators
+        from :func:`hisss.set_seed`, so its food spawns differently. :meth:`set_seed` seeds the copy.
 
         Returns:
             A new :class:`BattleSnakeGame` with identical state.
@@ -412,6 +421,24 @@ class BattleSnakeGame:
         cpy._cum_rewards = self._cum_rewards.copy()
         cpy.turns_played = self.turns_played
         return cpy
+
+    def set_seed(self, seed: int):
+        """Seed the random number generators of this game, which decide where food spawns and how the board shrinks
+        in the royale mode.
+
+        Every game has its own random number generators, so games can run in parallel threads. A new game and a copy
+        from :meth:`get_copy` get new generators from :func:`hisss.set_seed`, while :meth:`reset` and
+        :meth:`set_state` keep the generators of the game.
+
+        Args:
+            seed: The seed.
+
+        Raises:
+            ValueError: If the game is closed.
+        """
+        if self.is_closed:
+            raise ValueError("Cannot call function on closed game")
+        CPP_LIB.lib.set_game_seed_cpp(self.state_p, seed)
 
     def is_player_at_turn(self, player: int) -> bool:
         """Return whether *player* must provide an action this turn.
@@ -552,8 +579,10 @@ class BattleSnakeGame:
     def _reset(self):
         if self.is_closed:
             raise ValueError("Cannot call function on closed game")
+        # the game keeps its random number generators, the new state is created before the old one is freed
+        new_state_p = self._init_cpp(rng_source=self.state_p)
         CPP_LIB.lib.close_cpp(self.state_p)
-        self._init_cpp()
+        self.state_p = new_state_p
         self.reset_saved_properties()
 
     def available_actions(self, player: int) -> list[int]:
@@ -1528,6 +1557,7 @@ class BattleSnakeGame:
             self.cfg.laser,
             self.cfg.laser_body_damage,
             self.cfg.laser_head_damage,
+            self.state_p,  # the game keeps its random number generators
         )
         if not new_state_p:
             raise ValueError("Not enough space to place snakes on the board")

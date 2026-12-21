@@ -43,7 +43,8 @@ extern "C" {
         bool constrictor,
         bool laser_enabled,
         int laser_body_damage,
-        int laser_head_damage
+        int laser_head_damage,
+        GameState* rng_source
     ){
         return init(
             w,
@@ -71,7 +72,8 @@ extern "C" {
             constrictor,
             laser_enabled,
             laser_body_damage,
-            laser_head_damage
+            laser_head_damage,
+            rng_source
         );
     }
     HISSS_EXPORT void step_cpp(GameState* state, int* actions){
@@ -281,8 +283,11 @@ extern "C" {
     }
 
     HISSS_EXPORT void set_seed(int seed) {
-        set_seed_gym(seed);
-        set_seed_utils(seed);
+        set_global_seed(seed);
+    }
+
+    HISSS_EXPORT void set_game_seed_cpp(GameState* state, int seed) {
+        set_game_seed(state, seed);
     }
 
     HISSS_EXPORT void char_game_matrix_cpp(

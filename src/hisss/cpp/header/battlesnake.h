@@ -10,11 +10,12 @@
 #include <unordered_map>
 #include <vector>
 #include <list>
+#include <random>
 
 using namespace std;
 using Coord = pair<int, int>;
 
-void set_seed_gym(int seed);
+void set_global_seed(int seed);  // seeds the random number generators of new games
 
 enum DeathCause {
     DEATH_NONE = 0,
@@ -83,6 +84,9 @@ struct GameState{
     int laser_body_damage;
     int laser_head_damage;
     vector<Laser> lasers;  // lasers fired in the last turn
+    // random number generators of this game: start positions and food, and shrinking in the royale mode
+    mt19937 rng;
+    mt19937 rng_royale;
 };
 
 GameState* init(int w, int h, int num_snakes, int min_food, int food_spawn_chance, int init_turns_played,
@@ -90,7 +94,9 @@ GameState* init(int w, int h, int num_snakes, int min_food, int food_spawn_chanc
                 int num_init_food, int* food_spawns, int* food_spawn_turn_values,
                 bool* snake_alive, int* snake_health, int* snake_len,
                 int* max_health, bool wrapped, bool royale, int shrink_n_turns, int hazard_damage, bool* init_hazards,
-                bool constrictor, bool laser_enabled, int laser_body_damage, int laser_head_damage);
+                bool constrictor, bool laser_enabled, int laser_body_damage, int laser_head_damage,
+                GameState* rng_source);
+void set_game_seed(GameState* state, int seed);
 GameState* clone(GameState* state);
 void step(GameState* state, int* actions);
 void close(GameState* state);
