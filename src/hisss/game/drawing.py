@@ -135,9 +135,13 @@ def _rounded_rect(
 class _Canvas:
     """Collects the elements of an SVG image and converts board coordinates into image coordinates."""
 
-    def __init__(self, w: int, h: int, size: int, sidebar_entries: int = 0):
+    def __init__(
+        self, w: int, h: int, size: int, sidebar_entries: int = 0, wrapped: bool = False
+    ):
         self.w = w
         self.h = h
+        # in the wrapped mode, cells on opposite edges of the board are neighbours through the wall
+        self.wrapped = wrapped
         self.cell = size / w
         # fixed sizes are tuned for an image width of 500 and scale with larger images
         self.scale = size / 500
@@ -252,9 +256,32 @@ def _draw_hazards(canvas: _Canvas, hazards: np.ndarray):
     canvas.elements.append(f'<path d="{path}" fill="url(#{pattern_id})"/>')
 
 
-def _link_side(cell: tuple[int, int], other: tuple[int, int]) -> str | None:
-    """Side of ``cell`` on which the adjacent cell ``other`` lies, in image orientation."""
-    return _SIDES.get((other[0] - cell[0], other[1] - cell[1]))
+def _link_side(
+    canvas: _Canvas, cell: tuple[int, int], other: tuple[int, int]
+) -> str | None:
+    """Side of ``cell`` on which the adjacent cell ``other`` lies, in image orientation. In the wrapped mode, a cell
+    on the opposite edge of the board lies beyond the wall.
+    """
+    dx, dy = other[0] - cell[0], other[1] - cell[1]
+    if canvas.wrapped:
+        if abs(dx) == canvas.w - 1 and dy == 0:
+            dx = -1 if dx > 0 else 1
+        elif abs(dy) == canvas.h - 1 and dx == 0:
+            dy = -1 if dy > 0 else 1
+    return _SIDES.get((dx, dy))
+
+
+def _seam(canvas: _Canvas, cell: tuple[int, int], side: str | None) -> str:
+    """Path data of a light line on one side of a body part, which marks the border to the next part."""
+    px, py = canvas.corner(*cell)
+    size, inset = canvas.cell, canvas.cell * 0.10
+    if side in ("L", "R"):
+        x = px + size if side == "R" else px
+        return f"M{_num(x)},{_num(py + inset)}V{_num(py + size - inset)}"
+    if side in ("T", "B"):
+        y = py if side == "T" else py + size
+        return f"M{_num(px + inset)},{_num(y)}H{_num(px + size - inset)}"
+    return ""
 
 
 def _body_part(canvas: _Canvas, cell: tuple[int, int], links: set[str | None]) -> str:
@@ -306,20 +333,21 @@ def _draw_snake_parts(
     body_alpha = 0.3 * fade if dead else 1.0
     stroke_alpha = 0.1 * fade if dead else 1.0
     size = canvas.cell
-    inset = size * 0.10
     path, seams = [], []
     for i, cell in enumerate(parts):
         neighbours = parts[max(0, i - 1) : i] + parts[i + 1 : i + 2]
-        path.append(_body_part(canvas, cell, {_link_side(cell, n) for n in neighbours}))
+        path.append(
+            _body_part(canvas, cell, {_link_side(canvas, cell, n) for n in neighbours})
+        )
         # a light seam between consecutive parts shows the segments of a straight body
-        side = _link_side(cell, parts[i + 1]) if i + 1 < len(parts) else None
-        px, py = canvas.corner(*cell)
-        if side in ("L", "R"):
-            x = px + size if side == "R" else px
-            seams.append(f"M{_num(x)},{_num(py + inset)}V{_num(py + size - inset)}")
-        elif side in ("T", "B"):
-            y = py if side == "T" else py + size
-            seams.append(f"M{_num(px + inset)},{_num(y)}H{_num(px + size - inset)}")
+        if i + 1 < len(parts):
+            following = parts[i + 1]
+            seams.append(_seam(canvas, cell, _link_side(canvas, cell, following)))
+            if abs(following[0] - cell[0]) > 1 or abs(following[1] - cell[1]) > 1:
+                # the body goes through the wall, the seam is on both edges of the board
+                seams.append(
+                    _seam(canvas, following, _link_side(canvas, following, cell))
+                )
     # The outline is drawn first. The fill then covers the outline between two parts, so that only the silhouette
     # keeps an outline.
     canvas.stroke("".join(path), _BLACK, 2 * canvas.scale, stroke_alpha)
@@ -598,7 +626,9 @@ def draw_game(
     cfg = game.cfg
     if names is not None and len(names) != game.num_players:
         raise ValueError(f"Expected {game.num_players} names, got {len(names)}")
-    canvas = _Canvas(cfg.w, cfg.h, size, game.num_players if sidebar else 0)
+    canvas = _Canvas(
+        cfg.w, cfg.h, size, game.num_players if sidebar else 0, wrapped=cfg.wrapped
+    )
     state = game.get_state()
     # the cells of the bodies, a stacked tail is a single cell
     bodies = {

@@ -171,3 +171,44 @@ class TestDrawing(unittest.TestCase):
         game.close()
         with self.assertRaises(ValueError):
             game.draw()
+
+
+class TestWrappedDrawing(unittest.TestCase):
+    def _fill_coordinates(
+        self, svg: str, color: str
+    ) -> tuple[list[float], list[float]]:
+        import re
+
+        root = ET.fromstring(svg)
+        xs, ys = [], []
+        for element in root.iter(f"{SVG}path"):
+            if element.get("fill") == color:
+                for x, y in re.findall(r"[ML]([\d.]+),([\d.]+)", element.get("d", "")):
+                    xs.append(float(x))
+                    ys.append(float(y))
+        return xs, ys
+
+    def test_body_goes_through_the_wall(self):
+        # regression: the parts on both sides of the wall were drawn as separate pieces, which did not reach the edge
+        config = BattleSnakeConfig(
+            w=11,
+            h=11,
+            num_players=2,
+            wrapped=True,
+            init_food_pos=[],
+            min_food=0,
+            init_snake_pos={
+                0: [[1, 5], [0, 5], [10, 5], [9, 5]],
+                1: [[3, 0], [3, 10], [4, 10], [4, 9]],
+            },
+            init_snake_len=[4, 4],
+        )
+        config.ec.include_board = False
+        game = BattleSnakeGame(config)
+        svg = game.draw(size=330, sidebar=False).svg
+        game.close()
+        # snake 0 goes through the left and right wall, snake 1 through the bottom and top wall
+        xs, _ = self._fill_coordinates(svg, "rgb(46,204,113)")
+        self.assertEqual((0, 330), (min(xs), max(xs)))
+        _, ys = self._fill_coordinates(svg, "rgb(52,152,219)")
+        self.assertEqual((0, 330), (min(ys), max(ys)))
