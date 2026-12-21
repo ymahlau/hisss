@@ -10,6 +10,7 @@ from hisss.game.encoding import (
     SimpleBattleSnakeEncodingConfig,
 )
 from hisss.game.export import to_battlesnake_json
+from hisss.game.state import EliminationEvent
 
 
 def _laser_game(
@@ -89,6 +90,70 @@ class TestLaser(unittest.TestCase):
         )
         game.step((RIGHT, DOWN))
         self.assertEqual([100, 92], game.player_healths())
+        game.close()
+
+    def test_same_food_both_fire_before_head_collision(self):
+        # Two snakes move head-on onto the same food. Both eat and fire before the eliminations, so the shorter snake
+        # also fires its laser, although it is eliminated in the head-to-head collision of the same turn.
+        game = _laser_game(
+            {0: [[4, 5], [3, 5], [2, 5]], 1: [[6, 5], [7, 5], [8, 5], [9, 5]]},
+            [[5, 5]],
+        )
+        game.step((RIGHT, LEFT))
+        lasers = game.lasers()
+        self.assertEqual([0, 1], [laser.snake for laser in lasers])
+        self.assertEqual([(5, 5), (5, 5)], [laser.origin for laser in lasers])
+        self.assertEqual([RIGHT, LEFT], [laser.direction for laser in lasers])
+        # the common origin is no laser cell, so no laser hits the head of the other snake
+        self.assertEqual([(x, 5) for x in range(6, 11)], lasers[0].cells)
+        self.assertEqual([(x, 5) for x in range(4, -1, -1)], lasers[1].cells)
+        # both ate (health 100, length + 1), then: snake 0 takes 2 x 10, snake 1 takes 3 x 10 body damage
+        self.assertEqual([80, 70], game.player_healths())
+        self.assertEqual([4, 5], game.player_lengths())
+        state = game.get_state()
+        assert state.elimination_events is not None
+        self.assertEqual(
+            EliminationEvent(cause="head-collision", turn=1, by="snake-1"),
+            state.elimination_events[0],
+        )
+        self.assertEqual([1], game.players_alive())
+        game.close()
+
+    def test_same_food_equal_length_both_fire_and_both_eliminated(self):
+        game = _laser_game(
+            {0: [[4, 5], [3, 5], [2, 5]], 1: [[6, 5], [7, 5], [8, 5]]}, [[5, 5]]
+        )
+        game.step((RIGHT, LEFT))
+        self.assertEqual([0, 1], [laser.snake for laser in game.lasers()])
+        self.assertEqual([80, 80], game.player_healths())
+        state = game.get_state()
+        assert state.elimination_events is not None
+        self.assertEqual("head-collision", state.elimination_events[0].cause)
+        self.assertEqual("head-collision", state.elimination_events[1].cause)
+        self.assertEqual([], game.players_alive())
+        self.assertTrue(game.is_terminal())
+        game.close()
+
+    def test_laser_of_snake_eliminated_in_head_collision_still_kills(self):
+        # the laser of snake 0, which loses the head-to-head collision, eliminates snake 2 in the same turn
+        game = _laser_game(
+            {
+                0: [[4, 5], [3, 5], [2, 5]],
+                1: [[6, 5], [7, 5], [8, 5], [9, 5]],
+                2: [[10, 6], [10, 5], [10, 4]],
+            },
+            [[5, 5]],
+            health=[100, 100, 5],
+        )
+        game.step((RIGHT, LEFT, UP))
+        state = game.get_state()
+        assert state.elimination_events is not None
+        self.assertEqual(
+            EliminationEvent(cause="laser", turn=1, by="snake-0"),
+            state.elimination_events[2],
+        )
+        self.assertEqual("head-collision", state.elimination_events[0].cause)
+        self.assertEqual([1], game.players_alive())
         game.close()
 
     def test_laser_only_for_one_turn(self):
