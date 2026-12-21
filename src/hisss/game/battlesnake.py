@@ -531,8 +531,10 @@ class BattleSnakeGame:
 
         Must be called when the environment is no longer needed to avoid
         memory leaks.  Calling any other method after ``close()`` will raise a
-        ``ValueError``.
+        ``ValueError``. Closing a game twice has no effect.
         """
+        if self.is_closed:
+            return
         CPP_LIB.lib.close_cpp(self.state_p)
         self.is_closed = True
 
@@ -1291,9 +1293,7 @@ class BattleSnakeGame:
         return result
 
     def __del__(self):
-        if not self.is_closed:
-            self.close()
-            self.is_closed = True
+        self.close()
 
     def get_bool_board_matrix(self) -> np.ndarray:
         """Return the board occupancy matrix (constrictor mode only).
@@ -1368,22 +1368,96 @@ class BattleSnakeGame:
         Args:
             state: Snapshot obtained from :meth:`get_state` (on any
                 compatible environment with the same config).
+
+        Raises:
+            ValueError: If the game is closed or the state does not fit the configuration of the game, for example
+                because of a different number of snakes or positions outside the board. The game is not changed then.
         """
+        if self.is_closed:
+            raise ValueError("Cannot call function on closed game")
+        self._validate_state(state)
+        self._set_state(state)
         self._cum_rewards = np.zeros(shape=(self.cfg.num_players,), dtype=float)
         self._last_actions = None
-        self._set_state(state)
+
+    def _validate_state(self, state: BattleSnakeState):
+        """Raise a ValueError if a state does not fit the configuration of this game."""
+        n, w, h = self.cfg.num_players, self.cfg.w, self.cfg.h
+
+        def off_board(cells) -> list:
+            return [c for c in cells if not (0 <= c[0] < w and 0 <= c[1] < h)]
+
+        for name in ["snakes_alive", "snake_health", "snake_len"]:
+            if len(getattr(state, name)) != n:
+                raise ValueError(
+                    f"state.{name} needs one entry for each of the {n} snakes, got {len(getattr(state, name))}"
+                )
+        if set(state.snake_pos) != set(range(n)):
+            raise ValueError(
+                f"state.snake_pos needs the bodies of the snakes 0 to {n - 1}, got the keys {list(state.snake_pos)}"
+            )
+        for p in range(n):
+            body = state.snake_pos[p]
+            if not body:
+                raise ValueError(f"The body of snake {p} is empty")
+            if not state.snakes_alive[p]:
+                continue  # the head of an eliminated snake may be outside the board
+            if off_board(body):
+                raise ValueError(
+                    f"The body of snake {p} is outside the board: {off_board(body)}"
+                )
+            num_cells = sum(
+                1
+                for i, c in enumerate(body)
+                if i == 0 or tuple(c) != tuple(body[i - 1])
+            )
+            if state.snake_len[p] < num_cells:
+                raise ValueError(
+                    f"The length {state.snake_len[p]} of snake {p} is smaller than its {num_cells} body cells"
+                )
+        if off_board(state.food_pos):
+            raise ValueError(f"Food is outside the board: {off_board(state.food_pos)}")
+        if state.food_spawn_turns is not None and len(state.food_spawn_turns) != len(
+            state.food_pos
+        ):
+            raise ValueError(
+                f"state.food_spawn_turns needs one entry for each of the {len(state.food_pos)} food, "
+                f"got {len(state.food_spawn_turns)}"
+            )
+        if state.hazards is not None and off_board(state.hazards):
+            raise ValueError(
+                f"Hazards are outside the board: {off_board(state.hazards)}"
+            )
+        for laser in state.lasers or []:
+            if not 0 <= laser.snake < n:
+                raise ValueError(f"A laser is fired by the unknown snake {laser.snake}")
+            if off_board(laser.cells):
+                raise ValueError(
+                    f"A laser hits cells outside the board: {off_board(laser.cells)}"
+                )
+        for p, event in (state.elimination_events or {}).items():
+            if not 0 <= p < n:
+                raise ValueError(
+                    f"An elimination event belongs to the unknown snake {p}"
+                )
+            if event.by is not None and event.by not in [
+                f"snake-{i}" for i in range(n)
+            ]:
+                raise ValueError(
+                    f"Snake {p} was eliminated by the unknown snake {event.by!r}"
+                )
 
     def _set_state(self, state: BattleSnakeState):
-        # close old state pointer
-        CPP_LIB.lib.close_cpp(self.state_p)
         # find the longest body, this determines the array shape
         snake_pos = {}  # we need a separate dict to not alter the config object
         body_lengths = []
         for s in range(self.cfg.num_players):
+            # A stacked tail can be given as repeated cells, as in the Battlesnake API. Only consecutive repeats are
+            # removed: the body of a snake that ran into itself contains its head twice.
             cur_snake_pos = []
             for pos in state.snake_pos[s]:
-                cur_snake_pos.append((pos[0], pos[1]))
-            cur_snake_pos = list(dict.fromkeys(cur_snake_pos))  # remove duplicates
+                if not cur_snake_pos or cur_snake_pos[-1] != (pos[0], pos[1]):
+                    cur_snake_pos.append((pos[0], pos[1]))
             snake_pos[s] = cur_snake_pos
             body_lengths.append(len(cur_snake_pos))
         max_body_len = max(body_lengths)
@@ -1426,7 +1500,8 @@ class BattleSnakeGame:
             for hazard_tile in hazard_tiles:
                 hazard_arr[hazard_tile[1], hazard_tile[0]] = True
         hazards_p = hazard_arr.ctypes.data_as(ct.POINTER(ct.c_bool))
-        self.state_p = CPP_LIB.lib.init_cpp(
+        # The new state is built completely before the old one is freed, so that an error leaves the game unchanged
+        new_state_p = CPP_LIB.lib.init_cpp(
             self.cfg.w,
             self.cfg.h,
             self.cfg.num_players,
@@ -1454,20 +1529,20 @@ class BattleSnakeGame:
             self.cfg.laser_body_damage,
             self.cfg.laser_head_damage,
         )
-        if not self.state_p:
+        if not new_state_p:
             raise ValueError("Not enough space to place snakes on the board")
         if state.elimination_events:
             for snake_id, event in state.elimination_events.items():
                 cause_int = CAUSE_STR_TO_INT.get(event.cause, 0)
                 killer_int = int(event.by.split("-")[1]) if event.by is not None else -1
                 CPP_LIB.lib.set_elim_info_cpp(
-                    self.state_p, snake_id, cause_int, killer_int, event.turn
+                    new_state_p, snake_id, cause_int, killer_int, event.turn
                 )
         if state.lasers:
             for laser in state.lasers:
                 cells = np.asarray(laser.cells, dtype=ct.c_int).reshape(-1, 2)
                 CPP_LIB.lib.add_laser_cpp(
-                    self.state_p,
+                    new_state_p,
                     laser.snake,
                     laser.origin[0],
                     laser.origin[1],
@@ -1475,5 +1550,7 @@ class BattleSnakeGame:
                     cells.shape[0],
                     cells.ctypes.data_as(ct.POINTER(ct.c_int)),
                 )
+        CPP_LIB.lib.close_cpp(self.state_p)
+        self.state_p = new_state_p
         self.turns_played = state.turn
         self.reset_saved_properties()
