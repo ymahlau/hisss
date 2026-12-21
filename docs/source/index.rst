@@ -3,8 +3,8 @@
    :width: 100%
    :align: center
 
-Hisss: High-Speed Snake Simulator
-=================================
+Hisss: High-Speed Snake Simulator 🐍
+====================================
 
 Hisss is a very fast simulator for the game of `Battlesnake <https://play.battlesnake.com>`_.
 In Battlesnake, several snakes move on a grid at the same time. A snake grows when it eats food and loses when it
