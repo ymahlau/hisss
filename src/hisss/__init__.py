@@ -8,6 +8,7 @@ from hisss.game.battlesnake import DOWN, LEFT, RIGHT, UP, BattleSnakeGame, set_s
 from hisss.game.drawing import BoardImage, draw_game
 from hisss.game.state import BattleSnakeState, EliminationEvent, Laser
 from hisss.game.video import GameVideo
+from hisss.game.play import PlayResult, play, random_policy
 from hisss.game.config import (
     BattleSnakeConfig,
     blackout27_config,
@@ -59,6 +60,9 @@ __all__ = [
     "restricted_duel_config",
     "blackout27_config",
     "BattleSnakeGame",
+    "play",
+    "random_policy",
+    "PlayResult",
     "set_seed",
     "BattleSnakeConfig",
     "encoding_layer_indices",
